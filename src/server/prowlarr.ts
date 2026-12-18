@@ -205,6 +205,13 @@ function byRank(a: ProwlarrRelease, b: ProwlarrRelease): number {
   );
 }
 
+function byNewest(a: ProwlarrRelease, b: ProwlarrRelease): number {
+  return (
+    (Date.parse(b.publishDate ?? "") || 0) -
+    (Date.parse(a.publishDate ?? "") || 0)
+  );
+}
+
 // In-memory: a restart or the TTL forgets a key, and the caller then searches
 // again. Only releases this server itself returned are ever grabbable.
 const cache = new Map<string, { at: number; release: ProwlarrRelease }>();
@@ -251,11 +258,13 @@ export function validQuery(raw: string | null): string {
 async function fetchReleases(
   config: IntegrationConfig,
   query: string,
+  only?: { indexerId: number },
 ): Promise<{ releases: ProwlarrRelease[]; truncated: boolean }> {
   const p = requireProwlarr(config);
+  const scope = only ? `&indexerIds=${only.indexerId}` : "";
   const rows = await requestJson<unknown>(
     p.url,
-    `/api/v1/search?query=${encodeURIComponent(query)}&type=search&limit=100`,
+    `/api/v1/search?query=${encodeURIComponent(query)}&type=search&limit=100${scope}`,
     p.apiKey,
     {
       service: "prowlarr",
@@ -275,7 +284,7 @@ async function fetchReleases(
       const rel = normalizeRelease(row, p.apiKey);
       return rel ? [rel] : [];
     }),
-  ).sort(byRank);
+  ).sort(only ? byNewest : byRank);
   const releases = all.slice(0, RELEASE_CAP);
   remember(releases);
   return { releases, truncated: all.length > RELEASE_CAP };
@@ -302,6 +311,34 @@ export async function searchReleases(
   query: string,
 ): Promise<{ releases: ReleaseView[]; truncated: boolean }> {
   const found = await fetchReleases(config, validQuery(query));
+  return {
+    releases: found.releases.map(releaseView),
+    truncated: found.truncated,
+  };
+}
+
+/** Newest PornoLab releases for Discover: an empty query on that one indexer.
+ * The indexer is found by name in Prowlarr, so no id is configured. */
+export async function latestPornolab(
+  config: IntegrationConfig,
+): Promise<{ releases: ReleaseView[]; truncated: boolean }> {
+  const p = requireProwlarr(config);
+  const list = await requestJson<unknown>(p.url, "/api/v1/indexer", p.apiKey, {
+    service: "prowlarr",
+    timeoutMs: searchTimeoutMs,
+  });
+  const hit = Array.isArray(list)
+    ? list.find(
+        (i) =>
+          i &&
+          typeof i === "object" &&
+          i.enable !== false &&
+          Number.isInteger(i.id) &&
+          /pornolab/i.test(String(i.name ?? "")),
+      )
+    : undefined;
+  if (!hit) return { releases: [], truncated: false };
+  const found = await fetchReleases(config, "", { indexerId: hit.id });
   return {
     releases: found.releases.map(releaseView),
     truncated: found.truncated,

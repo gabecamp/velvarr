@@ -43,6 +43,8 @@ const row = (n: number, extra: Row = {}): Row => ({
 });
 
 let searchRows: unknown = [];
+let indexerList: unknown = [{ enable: true }, { enable: false }];
+let lastSearchUrl = "";
 let searchStatus = 200;
 let searchHang = false;
 let pushMode:
@@ -69,10 +71,11 @@ const fx: Fixture = await startFixture((req, res, body) => {
     return sendJson(res, 200, { appName: "Prowlarr", version: "3.1.0" });
   }
   if (url.startsWith("/api/v1/indexer")) {
-    return sendJson(res, 200, [{ enable: true }, { enable: false }]);
+    return sendJson(res, 200, indexerList);
   }
   if (url.startsWith("/api/v1/search")) {
     seenKeys.prowlarr.push(key);
+    lastSearchUrl = url;
     if (searchHang) return; // never answers
     return sendJson(res, searchStatus, searchRows);
   }
@@ -980,4 +983,31 @@ test("two approvers racing send the release once", async () => {
     rr.listReleaseRequests(acct(USER_ID), "mine").requests[0]!.status,
     "grabbed",
   );
+});
+
+test("Discover: the newest PornoLab releases come from that one indexer, newest first, with no key or link", async () => {
+  indexerList = [
+    { id: 7, name: "Other", enable: true },
+    { id: 41, name: "PornoLab", enable: true },
+  ];
+  searchRows = [
+    row(1, { publishDate: "2026-12-01T00:00:00Z", seeders: 99 }),
+    row(2, { publishDate: "2026-12-03T00:00:00Z", seeders: 0 }),
+    row(3, { publishDate: "2026-12-02T00:00:00Z", seeders: 5 }),
+  ];
+  const { releases } = await prowlarr.latestPornolab(config());
+  assert.ok(lastSearchUrl.includes("indexerIds=41"));
+  assert.ok(lastSearchUrl.includes("query=&"));
+  assert.deepEqual(
+    releases.map((r) => r.seeders),
+    [0, 5, 99],
+  );
+  assert.ok(!JSON.stringify(releases).includes(PKEY));
+  assert.ok(!JSON.stringify(releases).includes("download"));
+  // No enabled PornoLab indexer: an empty answer, no search is made.
+  indexerList = [{ id: 41, name: "PornoLab", enable: false }];
+  lastSearchUrl = "";
+  assert.deepEqual((await prowlarr.latestPornolab(config())).releases, []);
+  assert.equal(lastSearchUrl, "");
+  indexerList = [{ enable: true }, { enable: false }];
 });

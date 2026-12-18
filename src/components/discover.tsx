@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { seedFacetTile } from "../lib/names";
 import { statusOf } from "../lib/status";
+import { ReleasesSection } from "./releases";
 import "./discover.css";
 import "./views.css";
 import "./catalog.css";
@@ -976,6 +977,7 @@ export function DiscoverShelves() {
       {page.shelves.map((stub) => (
         <LazyShelf key={stub.id} stub={stub} tick={tick} onOpen={openDetail} />
       ))}
+      <ReleasesSection latest />
     </section>
   );
 }

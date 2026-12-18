@@ -86,11 +86,20 @@ function latestByKey(
 
 /* ---------- Releases section (Search) ---------- */
 
-export function ReleasesSection({ query }: { query: string }) {
+export function ReleasesSection({
+  query = "",
+  latest = false,
+}: {
+  query?: string;
+  /** Discover: the newest PornoLab releases instead of a search. */
+  latest?: boolean;
+}) {
   const { account } = useSession();
   const search = useApiGet<ReleaseSearchResponse>(
-    `/api/releases?q=${encodeURIComponent(query)}`,
-    [query],
+    latest
+      ? "/api/releases?latest=pornolab"
+      : `/api/releases?q=${encodeURIComponent(query)}`,
+    [query, latest],
     { fresh: true },
   );
   const mine = useApiGet<ReleaseRequestList>(
@@ -185,7 +194,7 @@ export function ReleasesSection({ query }: { query: string }) {
     >
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 id={headingId} className="text-lg font-semibold tracking-tight">
-          Releases
+          {latest ? "Latest on PornoLab" : "Releases"}
         </h3>
         {search.data && (
           <span className="chip">
@@ -211,7 +220,9 @@ export function ReleasesSection({ query }: { query: string }) {
           </div>
         ) : search.data.releases.length === 0 ? (
           <div className="panel p-4 text-sm text-muted">
-            No releases found for “{search.data.query}”.
+            {latest
+              ? "No PornoLab releases right now. Check that the PornoLab indexer is enabled in Prowlarr."
+              : `No releases found for “${search.data.query}”.`}
           </div>
         ) : (
           <>
