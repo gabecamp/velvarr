@@ -46,7 +46,16 @@ After 5 wrong passwords for one name in 5 minutes, Velvarr refuses new sign-ins 
 Prowlarr has no environment variables. Administrators set its URL and API key in
 Settings → Connections → Prowlarr (see [Connections](connections.md#prowlarr));
 the key is stored encrypted like the other connection keys. Releases can be
-requested only while Whisparr is configured with delivery on.
+requested only while Transmission is configured.
+
+## Transmission
+
+Transmission has no environment variables. Administrators set its URL, optional
+username and password, download folder and optional label in Settings →
+Connections → Transmission (see [Connections](connections.md#transmission)). The
+password is stored encrypted like the other connection secrets. The saved keys
+are `transmission.url`, `transmission.username`, `transmission.password`,
+`transmission.downloadDir` and `transmission.label`.
 
 ## Discord notifications
 

@@ -1,13 +1,16 @@
-// Release requests: a user asks for one Prowlarr release to be sent to
-// Whisparr, staff approve it (or the auto-approve grant / admin role does),
-// and the grab goes out as POST /api/v3/release/push. Own table, own
+// Release requests: a user asks for one Prowlarr release to be downloaded,
+// staff approve it (or the auto-approve grant / admin role does), and the
+// grab goes straight to Transmission, into the configured library folder.
+// Whisparr is not involved: it only accepts titles that match a movie it
+// already holds, which a release-group post never does. Own table, own
 // lifecycle; the TPDB/StashDB request and acquisition flow is untouched.
 //
 // Crash safety: the intent row exists before any call, the claim to
 // 'grabbing' is one atomic UPDATE (so two approvers cannot both send), and
-// the outcome of a call that may have been processed is 'unknown'. An unknown
-// row blocks a second send of the same release until it is settled against
-// Whisparr's grab history, so nothing is ever sent blindly twice.
+// the torrent's info hash is stored BEFORE torrent-add. The outcome of a call
+// that may have been processed is 'unknown', and it is settled by asking
+// Transmission whether it holds that hash. torrent-add is idempotent by hash,
+// so even a repeat cannot download twice.
 
 import { randomUUID } from "node:crypto";
 
@@ -20,10 +23,15 @@ import {
   type ProwlarrRelease,
 } from "./prowlarr.ts";
 import {
-  pushReleaseToWhisparr,
-  releasePushReady,
-  whisparrGrabbedSince,
-} from "./whisparr.ts";
+  addTorrent,
+  fetchTorrent,
+  magnetInfoHash,
+  torrentInfoHash,
+  torrentProgress,
+  transmissionConfigured,
+  type AddResult,
+} from "./transmission.ts";
+import { redactSecret } from "../lib/redact.ts";
 import {
   database,
   getAccount,
@@ -36,12 +44,13 @@ import type {
   ReleaseRequestStatus,
   ReleaseRequestView,
 } from "../lib/releases.ts";
+import type { TransferProgress } from "./transmission.ts";
 
 /** Pending requests one account may hold. ponytail: fixed cap. */
 export const RELEASE_OPEN_CAP = 100;
 /** A 'grabbing' row older than this has no live process behind it. */
 const STALE_GRAB_MS = 5 * 60_000;
-/** A push may still be running at Whisparr for a while after our timeout. */
+/** A torrent-add may still be running at Transmission after our timeout. */
 const SETTLE_AFTER_MS = 2 * 60_000;
 const DETAIL_MAX = 600;
 
@@ -61,12 +70,17 @@ type Row = {
   decided_at: number | null;
   attempt_at: number | null;
   requester?: string | null;
+  info_hash?: string | null;
 };
 
 const isStaff = (a: Pick<Account, "role">) =>
   a.role === "admin" || a.role === "moderator";
 
-function toView(row: Row, withRequester: boolean): ReleaseRequestView {
+function toView(
+  row: Row,
+  withRequester: boolean,
+  transfer?: TransferProgress,
+): ReleaseRequestView {
   return {
     id: row.id,
     releaseKey: row.release_key,
@@ -78,6 +92,7 @@ function toView(row: Row, withRequester: boolean): ReleaseRequestView {
     autoApproved: row.auto_approved === 1,
     createdAt: row.created_at,
     decidedAt: row.decided_at,
+    ...(transfer ? { transfer } : {}),
     ...(withRequester && row.requester
       ? { requestedBy: row.requester, requestedById: row.account_id }
       : {}),
@@ -201,68 +216,143 @@ function finish(
     .run(status, detail === null ? null : clip(detail), Date.now(), id);
 }
 
-/** Sends one approved release. Never throws for an upstream failure: every
- * outcome lands on the row. */
+/** The secrets a message could carry, removed: the Prowlarr key (it rides in
+ * the download URL) and the Transmission password. */
+function scrub(text: string, config: IntegrationConfig): string {
+  return redactSecret(scrubKey(text, config), config.transmission?.password);
+}
+
+/** The download URL on the configured Prowlarr origin. Prowlarr builds it from
+ * its own idea of its address; only its path and query are used, so Velvarr
+ * never fetches from a host Prowlarr named. */
+function prowlarrDownloadUrl(
+  config: IntegrationConfig,
+  downloadUrl: string,
+): string {
+  const base = config.prowlarr?.url;
+  if (!base)
+    throw new AppError(409, "not_configured", "Prowlarr is not configured.");
+  const u = new URL(downloadUrl);
+  return new URL(u.pathname + u.search, base).toString();
+}
+
+/** What to hand Transmission and the info hash that identifies it. A torrent
+ * file wins; the magnet link is the fallback when the file cannot be had. */
+async function sourceOf(
+  config: IntegrationConfig,
+  release: ProwlarrRelease,
+): Promise<{
+  source: { bytes: Uint8Array } | { magnet: string };
+  hash: string;
+}> {
+  let fetchError: unknown;
+  if (release.downloadUrl) {
+    try {
+      const got = await fetchTorrent(
+        prowlarrDownloadUrl(config, release.downloadUrl),
+      );
+      const hash =
+        "bytes" in got
+          ? torrentInfoHash(got.bytes)
+          : magnetInfoHash(got.magnet);
+      if (hash) return { source: got, hash };
+    } catch (e) {
+      fetchError = e;
+    }
+  }
+  if (release.magnetUrl) {
+    const hash = magnetInfoHash(release.magnetUrl);
+    if (hash) return { source: { magnet: release.magnetUrl }, hash };
+  }
+  throw (
+    fetchError ??
+    new AppError(502, "torrent_invalid", "The release has no usable torrent.")
+  );
+}
+
+function recordHash(id: string, hash: string): void {
+  database()
+    .prepare(
+      "INSERT OR REPLACE INTO release_transfers (request_id, info_hash) VALUES (?, ?)",
+    )
+    .run(id, hash);
+}
+
+function hashOf(id: string): string | undefined {
+  const row = database()
+    .prepare("SELECT info_hash FROM release_transfers WHERE request_id = ?")
+    .get(id) as { info_hash: string } | undefined;
+  return row?.info_hash;
+}
+
+function settle(
+  id: string,
+  result: AddResult,
+  config: IntegrationConfig,
+): void {
+  switch (result.outcome) {
+    case "added":
+      finish(id, "grabbed", "Sent to Transmission.");
+      return;
+    case "duplicate":
+      finish(id, "grabbed", "Transmission already had this torrent.");
+      return;
+    case "failed":
+      finish(id, "failed", scrub(result.reason, config));
+      return;
+    case "unknown":
+      finish(
+        id,
+        "unknown",
+        scrub(
+          `${result.reason} Whether Transmission took it is not known; check status.`,
+          config,
+        ),
+      );
+      return;
+  }
+}
+
+/** Sends one approved release to Transmission. Never throws for an upstream
+ * failure: every outcome lands on the row. */
 async function grab(config: IntegrationConfig, id: string): Promise<void> {
   const row = claimGrab(id);
   if (!row) return;
   // From here on the row says 'grabbing'; anything unexpected is 'unknown'.
   try {
-    let release: ProwlarrRelease;
+    let found: Awaited<ReturnType<typeof sourceOf>>;
     try {
-      release = await resolveRelease(config, row.release_key, row.title);
+      const release = await resolveRelease(config, row.release_key, row.title);
+      found = await sourceOf(config, release);
     } catch (e) {
-      // Nothing has been sent to Whisparr: a plain failure, safe to repeat.
+      // Nothing has reached Transmission: a plain failure, safe to repeat.
       finish(
         id,
         "failed",
-        scrubKey(
+        scrub(
           e instanceof Error ? e.message : "Release lookup failed.",
           config,
         ),
       );
       return;
     }
-    const result = await pushReleaseToWhisparr(config, release);
-    switch (result.outcome) {
-      case "grabbed":
-        finish(id, "grabbed", "Sent to Whisparr.");
-        return;
-      case "rejected":
-        finish(id, "rejected", scrubKey(result.reasons.join(" "), config));
-        return;
-      case "failed":
-        finish(id, "failed", scrubKey(result.reason, config));
-        return;
-      case "unknown":
-        finish(
-          id,
-          "unknown",
-          scrubKey(
-            `${result.reason} Whether Whisparr took it is not known; check status.`,
-            config,
-          ),
-        );
-        return;
-    }
+    recordHash(id, found.hash);
+    settle(id, await addTorrent(config, found.source, found.hash), config);
   } catch (e) {
     finish(
       id,
       "unknown",
-      scrubKey(
-        `${errorReason(e)} Check status before requesting again.`,
-        config,
-      ),
+      scrub(`${errorReason(e)} Check status before requesting again.`, config),
     );
   }
 }
 
-function requirePushReady(config: IntegrationConfig): void {
-  if (!releasePushReady(config)) {
+function requireTransmission(config: IntegrationConfig): void {
+  if (!transmissionConfigured(config)) {
     throw new AppError(
       409,
       "delivery_disabled",
-      "Whisparr is not configured or delivery is paused, so releases cannot be sent.",
+      "Transmission is not configured, so releases cannot be downloaded.",
     );
   }
 }
@@ -286,7 +376,7 @@ export async function submitReleaseRequest(
       "That release is no longer in the search results. Search again.",
     );
   }
-  requirePushReady(config);
+  requireTransmission(config);
   const record = insertPending(accountId, release);
   // Read the stored account: the session snapshot can predate a revoked grant.
   const current = getAccount(accountId);
@@ -318,7 +408,7 @@ export async function decideReleaseRequest(
   id: string,
   decision: "approved" | "declined",
 ): Promise<ReleaseRequestView> {
-  if (decision === "approved") requirePushReady(config);
+  if (decision === "approved") requireTransmission(config);
   transaction(() => {
     const current = getAccount(actor.id);
     if (!current?.enabled) {
@@ -391,9 +481,11 @@ export function cancelReleaseRequest(
   return viewOf(id);
 }
 
-/** Settles an 'unknown' send against Whisparr's grab history. A matching
- * grab since the attempt means it landed; a clean read without one proves it
- * did not, and the release can be requested again. */
+/** Settles an 'unknown' send by asking Transmission about the torrent's
+ * hash. Holding it means the send landed. A clean read that does not hold it,
+ * once the add has had time to finish, proves it did not (or it was removed),
+ * and the release can be requested again. No stored hash means the send never
+ * began. */
 export async function checkUnknownRelease(
   config: IntegrationConfig,
   actor: Account,
@@ -415,31 +507,40 @@ export async function checkUnknownRelease(
       "only a request with an unknown outcome needs checking",
     );
   }
-  const attempt = row.attempt_at ?? row.created_at;
-  if (Date.now() - attempt < SETTLE_AFTER_MS) {
-    throw new AppError(
-      409,
-      "check_too_soon",
-      "Whisparr may still be handling this release. Check again in a couple of minutes.",
-    );
+  requireTransmission(config);
+  const hash = hashOf(id);
+  let status: "grabbed" | "failed";
+  let detail: string;
+  if (!hash) {
+    status = "failed";
+    detail =
+      "Nothing had been sent to Transmission, so it is safe to request again.";
+  } else {
+    const held = (await torrentProgress(config, [hash])).has(hash);
+    if (held) {
+      status = "grabbed";
+      detail = "Transmission has this torrent.";
+    } else if (
+      Date.now() - (row.attempt_at ?? row.created_at) <
+      SETTLE_AFTER_MS
+    ) {
+      throw new AppError(
+        409,
+        "check_too_soon",
+        "Transmission may still be handling this release. Check again in a couple of minutes.",
+      );
+    } else {
+      status = "failed";
+      detail =
+        "Transmission does not have this torrent, so it is safe to request again.";
+    }
   }
-  if (!config.whisparr?.url || !config.whisparr.apiKey) {
-    throw new AppError(409, "not_configured", "Whisparr is not configured.");
-  }
-  const found = await whisparrGrabbedSince(config, row.title, attempt - 60_000);
   database()
     .prepare(
       `UPDATE release_requests SET status = ?, detail = ?, updated_at = ?
         WHERE id = ? AND status = 'unknown'`,
     )
-    .run(
-      found ? "grabbed" : "failed",
-      found
-        ? "Whisparr's history shows this release was grabbed."
-        : "Whisparr's history shows no grab of this release, so it is safe to request again.",
-      Date.now(),
-      id,
-    );
+    .run(status, detail, Date.now(), id);
   return viewOf(id);
 }
 
@@ -460,10 +561,36 @@ export function recoverReleaseGrabs(olderThanMs = 0): number {
   );
 }
 
-export function listReleaseRequests(
+/** Transmission is asked for progress on the way out of a listing; a slow or
+ * failing Transmission only means no progress shown, never a failed list. */
+const PROGRESS_WAIT_MS = 3000;
+const PROGRESS_HASH_CAP = 50;
+
+async function progressFor(
+  config: IntegrationConfig,
+  hashes: string[],
+): Promise<Map<string, TransferProgress>> {
+  if (hashes.length === 0 || !transmissionConfigured(config)) return new Map();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      torrentProgress(config, hashes.slice(0, PROGRESS_HASH_CAP)),
+      new Promise<Map<string, TransferProgress>>((resolve) => {
+        timer = setTimeout(() => resolve(new Map()), PROGRESS_WAIT_MS);
+      }),
+    ]);
+  } catch {
+    return new Map();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function listReleaseRequests(
+  config: IntegrationConfig,
   viewer: Account,
   scope: "mine" | "all" | "pending",
-): ReleaseRequestList {
+): Promise<ReleaseRequestList> {
   recoverReleaseGrabs(STALE_GRAB_MS);
   const staff = isStaff(viewer);
   if (scope !== "mine" && !staff) {
@@ -478,8 +605,9 @@ export function listReleaseRequests(
         : "? IS NOT NULL";
   const rows = d
     .prepare(
-      `SELECT r.*, a.name AS requester FROM release_requests r
+      `SELECT r.*, a.name AS requester, t.info_hash FROM release_requests r
          JOIN accounts a ON a.id = r.account_id
+         LEFT JOIN release_transfers t ON t.request_id = r.id
         WHERE ${where}
         ORDER BY r.created_at DESC LIMIT 200`,
     )
@@ -493,8 +621,22 @@ export function listReleaseRequests(
           .get() as { n: number }
       ).n
     : 0;
+  const progress = await progressFor(
+    config,
+    rows.flatMap((r) =>
+      r.status === "grabbed" && r.info_hash ? [r.info_hash] : [],
+    ),
+  );
   return {
-    requests: rows.map((r) => toView(r, scope !== "mine")),
+    requests: rows.map((r) =>
+      toView(
+        r,
+        scope !== "mine",
+        r.status === "grabbed" && r.info_hash
+          ? progress.get(r.info_hash)
+          : undefined,
+      ),
+    ),
     pendingApprovals: pending,
   };
 }

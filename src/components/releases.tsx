@@ -11,6 +11,7 @@ import {
 import type {
   ReleaseRequestList,
   ReleaseRequestStatus,
+  ReleaseTransfer,
   ReleaseRequestView,
   ReleaseSearchResponse,
   ReleaseView,
@@ -36,8 +37,8 @@ const STATUS_LABEL: Record<ReleaseRequestStatus, string> = {
   pending: "Awaiting approval",
   approved: "Approved",
   grabbing: "Sending",
-  grabbed: "Sent to Whisparr",
-  rejected: "Rejected by Whisparr",
+  grabbed: "Sent to Transmission",
+  rejected: "Rejected",
   failed: "Failed",
   unknown: "Outcome unknown",
   declined: "Declined",
@@ -66,10 +67,38 @@ const RETRYABLE: readonly ReleaseRequestStatus[] = [
   "cancelled",
 ];
 
-function StatusBadge({ status }: { status: ReleaseRequestStatus }) {
+/** What Transmission says about a grabbed release, in words. */
+function transferLabel(t: ReleaseTransfer): string {
+  switch (t.state) {
+    case "downloading":
+      return `Downloading ${t.percent}%`;
+    case "seeding":
+      return "Downloaded, seeding";
+    case "checking":
+      return "Checking files";
+    case "queued":
+      return t.percent >= 100 ? "Downloaded" : "Queued in Transmission";
+    case "stopped":
+      return t.percent >= 100 ? "Downloaded" : `Stopped at ${t.percent}%`;
+    case "error":
+      return t.error ? `Transmission error: ${t.error}` : "Transmission error";
+  }
+}
+
+function StatusBadge({
+  status,
+  transfer,
+}: {
+  status: ReleaseRequestStatus;
+  transfer?: ReleaseTransfer;
+}) {
+  const live = status === "grabbed" ? transfer : undefined;
   return (
-    <span className="state-badge" data-state={STATUS_STATE[status]}>
-      {STATUS_LABEL[status]}
+    <span
+      className="state-badge"
+      data-state={live?.state === "error" ? "declined" : STATUS_STATE[status]}
+    >
+      {live ? transferLabel(live) : STATUS_LABEL[status]}
     </span>
   );
 }
@@ -141,7 +170,7 @@ export function ReleasesSection({
           ok: s === "pending" || s === "grabbed" || s === "approved",
           message:
             s === "grabbed"
-              ? "Sent to Whisparr."
+              ? "Sent to Transmission."
               : s === "pending"
                 ? "Requested. A moderator has to approve it before it is sent."
                 : (res.request.detail ?? STATUS_LABEL[s]),
@@ -204,8 +233,8 @@ export function ReleasesSection({
       </div>
       <p className="mt-1 text-xs text-muted">
         Torrent and indexer results from Prowlarr, separate from the catalogs
-        above. Grab sends a release to Whisparr, which accepts it only when its
-        title matches a movie already in Whisparr&rsquo;s library.
+        above. Grab downloads a release with Transmission into the library
+        folder.
       </p>
       <div className="mt-3">
         {search.error ? (
@@ -228,8 +257,8 @@ export function ReleasesSection({
           <>
             {!search.data.grabEnabled && (
               <p className="mb-3 text-sm text-muted" role="note">
-                Whisparr is not set up to receive releases, so Grab is off. An
-                administrator can enable delivery in Settings.
+                Transmission is not set up, so Grab is off. An administrator can
+                add it in Settings.
               </p>
             )}
             <ul className="grid gap-2">
@@ -278,7 +307,12 @@ export function ReleasesSection({
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        {request && <StatusBadge status={request.status} />}
+                        {request && (
+                          <StatusBadge
+                            status={request.status}
+                            transfer={request.transfer}
+                          />
+                        )}
                         {request?.status === "unknown" && (
                           <button
                             type="button"
@@ -342,8 +376,8 @@ export function ReleasesSection({
           <p className="mt-2 text-sm text-muted">
             {target ? `${target.indexer} · ${formatSize(target.size)}. ` : ""}
             {instant
-              ? "It is sent to Whisparr now. Whisparr may still refuse it if no matching title is in its library."
-              : "A moderator has to approve it before it is sent to Whisparr."}
+              ? "It is downloaded with Transmission into the library folder now."
+              : "A moderator has to approve it before it is downloaded."}
           </p>
           <div className="mt-4 flex justify-end gap-2">
             <button
@@ -420,7 +454,8 @@ export function ReleaseRequestsPanel() {
         Release requests
       </h3>
       <p className="mt-1 text-xs text-muted">
-        Prowlarr releases sent to Whisparr. Separate from title requests above.
+        Prowlarr releases downloaded with Transmission. Separate from title
+        requests above.
       </p>
       <div className="mt-3">
         {list.error ? (
@@ -452,7 +487,7 @@ export function ReleaseRequestsPanel() {
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <StatusBadge status={r.status} />
+                      <StatusBadge status={r.status} transfer={r.transfer} />
                       {staff && r.status === "pending" && (
                         <>
                           <button

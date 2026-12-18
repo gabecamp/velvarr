@@ -63,7 +63,7 @@ import { parseDiscordWebhook } from "../lib/discord-settings.ts";
 
 // Schema identity: application_id spells 'VLVR', user_version is the schema version.
 const APP_ID = 0x564c5652;
-const SCHEMA_VERSION = 21;
+const SCHEMA_VERSION = 22;
 // ponytail: fixed 7-day session TTL; make it an env knob only if an operator asks.
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const BUSY_TIMEOUT_MS = 5000;
@@ -629,6 +629,16 @@ const MIGRATIONS: Record<number, string> = {
       ON release_requests (account_id, created_at);
     CREATE INDEX IF NOT EXISTS release_requests_status
       ON release_requests (status, created_at);
+  `,
+  22: `
+    -- Additive: the torrent a release request sent to Transmission. A table
+    -- of its own (IF NOT EXISTS replays on a rewound test database). The hash
+    -- is written BEFORE torrent-add, so a lost answer is settled by asking
+    -- Transmission about that hash, never by sending again.
+    CREATE TABLE IF NOT EXISTS release_transfers (
+      request_id TEXT PRIMARY KEY REFERENCES release_requests (id) ON DELETE CASCADE,
+      info_hash TEXT NOT NULL
+    );
   `,
 };
 
@@ -1354,6 +1364,27 @@ function assertConfigShape(config: IntegrationConfig): void {
         400,
         "invalid_config",
         "Prowlarr configuration is incomplete",
+      );
+    }
+  }
+  if (config.transmission !== undefined) {
+    const t = config.transmission;
+    const text = (v: unknown) => v === undefined || typeof v === "string";
+    if (
+      typeof t !== "object" ||
+      t === null ||
+      typeof t.url !== "string" ||
+      !t.url ||
+      typeof t.downloadDir !== "string" ||
+      !t.downloadDir ||
+      !text(t.username) ||
+      !text(t.password) ||
+      !text(t.label)
+    ) {
+      throw new AppError(
+        400,
+        "invalid_config",
+        "Transmission configuration is incomplete",
       );
     }
   }

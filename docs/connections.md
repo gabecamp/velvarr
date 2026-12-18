@@ -79,11 +79,31 @@ to a browser; a blank key keeps the saved one, and moving to another server
 origin asks for it again. **Check connection** reads Prowlarr's status and
 indexer list with the typed values, without saving.
 
-Use an address that Whisparr can reach as well (for example `http://prowlarr:9696`
-on a shared Docker network). A release's download link comes from Prowlarr and is
-sent on to Whisparr; it contains the Prowlarr key, which is why Velvarr never
-passes it to a browser. Whisparr keeps that link in its own history.
+Use an address that Velvarr can reach (for example `http://prowlarr:9696` on a
+shared Docker network). A release's download link comes from Prowlarr and
+contains the Prowlarr key, which is why Velvarr never passes it to a browser:
+Velvarr fetches the torrent file itself, through the configured Prowlarr address
+only, and hands Transmission the file. **Remove connection** removes the saved
+URL and credential; release requests already made stay.
 
-Releases are sent only while Whisparr is configured and **Send approved requests
-to Whisparr** (delivery) is on. **Remove connection** removes the saved URL and
-credential; release requests already made stay.
+## Transmission
+
+Transmission is optional. It is where **Grab** sends a Prowlarr release, so
+without it Grab is off. The editor has a URL (for example
+`http://transmission:9091`), an optional username and password, a download
+folder, and an optional label. Velvarr talks to `{URL}/transmission/rpc` with
+Basic authentication and Transmission's session-id handshake. The URL follows the
+same rules as the other connections. The password is stored encrypted, never
+shown again, and never sent to a browser; a blank password keeps the saved one,
+and moving to another server origin (or changing the username) asks for it
+again. **Check connection** performs the handshake and reads the session with the
+typed values, without saving.
+
+The **download folder** is a path as *Transmission* sees it, and it must be a
+folder your library already scans. For the PornoLab setup that is
+`/data/Pron/PornoLab`, the same folder as `/mnt/nas/Pron/PornoLab` on the host;
+Jellyfin sees it as `/data/pron/PornoLab` and Stash as
+`/data/nas/Pron/PornoLab`. Velvarr passes it as `download-dir` on every add; it
+does not check that the folder exists. The label, when set, is added to each
+torrent. **Remove connection** removes the saved URL, credentials and folder;
+release requests already made stay.

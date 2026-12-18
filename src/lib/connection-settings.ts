@@ -17,6 +17,14 @@ export type ConnectionsInfo = {
   } | null;
   /** Optional: absent or null when Prowlarr is not set up. */
   prowlarr?: { url: string; apiKeyConfigured: boolean } | null;
+  /** Optional: absent or null when Transmission is not set up. */
+  transmission?: {
+    url: string;
+    username: string;
+    passwordConfigured: boolean;
+    downloadDir: string;
+    label: string;
+  } | null;
 };
 export type ConnectionDraft = {
   url: string;
@@ -36,6 +44,11 @@ export type ConnectionPatch = {
   whisparrApiKey?: string;
   prowlarrUrl?: string;
   prowlarrApiKey?: string;
+  transmissionUrl?: string;
+  transmissionUsername?: string;
+  transmissionPassword?: string;
+  transmissionDownloadDir?: string;
+  transmissionLabel?: string;
   delivery?: WhisparrDelivery;
   pathMappings?: WhisparrPathMapping[];
 };

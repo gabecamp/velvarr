@@ -7,7 +7,7 @@ import {
   searchReleases,
   validQuery,
 } from "../../../../server/prowlarr.ts";
-import { releasePushReady } from "../../../../server/whisparr.ts";
+import { transmissionConfigured } from "../../../../server/transmission.ts";
 import {
   cancelReleaseRequest,
   checkUnknownRelease,
@@ -41,7 +41,7 @@ async function searchRoute(
     : await searchReleases(ctx.config, q);
   return json({
     configured: true,
-    grabEnabled: releasePushReady(ctx.config),
+    grabEnabled: transmissionConfigured(ctx.config),
     query: q,
     releases,
     truncated,
@@ -56,7 +56,7 @@ async function listRoute(
   if (scope !== "mine" && scope !== "all" && scope !== "pending") {
     throw new AppError(400, "invalid_field", "Invalid scope.");
   }
-  return json(listReleaseRequests(ctx.account, scope));
+  return json(await listReleaseRequests(ctx.config, ctx.account, scope));
 }
 
 async function createRoute(

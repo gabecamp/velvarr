@@ -11,7 +11,7 @@ SQLite before it touches the network, so a crash never loses or duplicates an
 add.
 
 With Prowlarr configured, Search also lists indexer releases and can send a
-chosen one to Whisparr; see [Release requests](#release-requests). Search keeps a
+chosen one with Transmission, bypassing Whisparr; see [Release requests](#release-requests). Search keeps a
 link to PornoLab's own tracker search in a new tab; that site needs its own
 account.
 
@@ -257,30 +257,38 @@ acquisition worker.
   the same permission rules as title requests. One active request per account and
   release is enforced by a unique index.
 - **Grab.** Approval claims the row (`approved` to `grabbing`, one atomic update,
-  so two approvers send once) and then calls Whisparr's
-  `POST /api/v3/release/push` with the release's title, link, protocol, publish date,
-  indexer, and size. The server looks the release up again by its key, or by the
-  recorded title after a restart. Whisparr answers `200` with a decision list. Whisparr
-  decides the push like an RSS item, so a release that does not match a movie in its
-  library is rejected ("Unknown Movie") and nothing is downloaded: that is stored as
-  `rejected` with Whisparr's reasons. Velvarr never adds a catalog item or starts a
-  search for it.
+  so two approvers send once). The server looks the release up again by its key, or
+  by the recorded title after a restart, fetches the `.torrent` itself through the
+  configured Prowlarr address (the link carries the Prowlarr key; the fetch is capped
+  at 5 MB, has a timeout, follows no redirect and must be a bencoded torrent), and
+  computes its info hash. A release that only has a magnet link, or whose file cannot
+  be fetched but has a magnet, is added by link instead. The hash is stored **before**
+  the call. Velvarr then calls Transmission's `torrent-add` (`metainfo` or
+  `filename`, `download-dir` set to the configured folder, `paused: false`). An
+  add of a torrent Transmission already holds (`torrent-duplicate`) counts as grabbed.
+  Whisparr is never called, so its library-title matching does not apply.
+- **Progress.** Listing requests asks Transmission (`torrent-get`, one call, three
+  seconds at most) for the grabbed torrents' state, so the page can show queued,
+  downloading with a percentage, seeding, or an error. If Transmission is slow or down
+  the progress is simply absent.
 
 | Status | Meaning |
 | --- | --- |
 | `pending` | Waiting for approval |
-| `approved` | Approved, send not started or held back (delivery paused) |
-| `grabbing` | The call to Whisparr is in flight |
-| `grabbed` | Whisparr approved the release |
-| `rejected` | Whisparr refused it, with its reasons |
-| `failed` | Proven not sent: Prowlarr lost the release, Whisparr answered 4xx, or another request already holds it |
+| `approved` | Approved, send not started or held back |
+| `grabbing` | The torrent fetch or the call to Transmission is in flight |
+| `grabbed` | Transmission has the torrent |
+| `rejected` | Not produced by Transmission delivery; kept for rows made while releases went to Whisparr |
+| `failed` | Proven not sent: Prowlarr lost the release, the torrent file could not be fetched or was invalid, Transmission answered 4xx or refused it, or another request already holds it |
 | `unknown` | The call may have been processed: timeout, 5xx, bad reply, or a restart mid-call |
 | `declined`, `cancelled` | Decided by staff, or withdrawn by the requester |
 
 An `unknown` or crash-orphaned `grabbing` row holds its release, so it is never
-sent blindly twice. After two minutes, **Check status** reads Whisparr's grab history:
-a grab of that title since the attempt means `grabbed`; a clean read without one
-means `failed`, and the release can be requested again. Only one request per release
+sent blindly twice. **Check status** asks Transmission about the stored info hash:
+if it holds the torrent the request is `grabbed` at once; if it does not, and two
+minutes have passed since the attempt, it is `failed` and the release can be
+requested again. A row with no stored hash never reached Transmission and is
+`failed` immediately. Only one request per release
 can be `grabbing`, `grabbed`, or `unknown` across all accounts.
 
 ## Acquisition life cycle

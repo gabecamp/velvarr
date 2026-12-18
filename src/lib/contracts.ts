@@ -813,6 +813,16 @@ export type IntegrationConfig = {
   /** Optional Prowlarr connection: release search for the Releases section.
    * The key stays server-side; responses only say whether one is set. */
   prowlarr?: { url: string; apiKey: string };
+  /** Optional Transmission connection: where a Prowlarr release is sent when
+   * it is grabbed. The password stays server-side; responses only say whether
+   * one is set. downloadDir is the path as Transmission sees it. */
+  transmission?: {
+    url: string;
+    username?: string;
+    password?: string;
+    downloadDir: string;
+    label?: string;
+  };
   whisparr?: {
     url: string;
     apiKey: string;

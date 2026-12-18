@@ -46,12 +46,20 @@ export type ReleaseView = {
 export type ReleaseSearchResponse = {
   /** False when no Prowlarr is configured: the section hides itself. */
   configured: boolean;
-  /** False when Whisparr is missing or delivery is paused: no grabs. */
+  /** False when Transmission is not configured: no grabs. */
   grabEnabled: boolean;
   query: string;
   releases: ReleaseView[];
   /** More results existed than the cap lets through. */
   truncated: boolean;
+};
+
+export type ReleaseTransfer = {
+  state:
+    "queued" | "checking" | "downloading" | "seeding" | "stopped" | "error";
+  /** 0 to 100. */
+  percent: number;
+  error?: string;
 };
 
 export type ReleaseRequestView = {
@@ -66,6 +74,8 @@ export type ReleaseRequestView = {
   autoApproved: boolean;
   createdAt: number;
   decidedAt: number | null;
+  /** Live Transmission progress for a grabbed release, when it can be read. */
+  transfer?: ReleaseTransfer;
   /** Staff listings only. */
   requestedBy?: string;
   requestedById?: string;

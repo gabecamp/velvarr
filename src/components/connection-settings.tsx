@@ -42,6 +42,7 @@ import {
   type SettingsOperations,
 } from "./settings-service.tsx";
 import { DiscordSettings } from "./discord-settings.tsx";
+import { TransmissionSettings } from "./transmission-settings.tsx";
 
 type SaveConnection = (body: ConnectionPatch) => Promise<ConnectionsInfo>;
 export function ConnectionsSettings({
@@ -88,6 +89,14 @@ export function ConnectionsSettings({
           onForbidden={onForbidden}
         />
       ))}
+      <TransmissionSettings
+        info={info}
+        unavailable={unavailable}
+        saving={saving}
+        runOperation={runOperation}
+        onSave={save}
+        onForbidden={onForbidden}
+      />
       <DiscordSettings
         saving={saving}
         runOperation={runOperation}
@@ -454,7 +463,7 @@ function ConnectionCard({
                 Leave the API key blank to use the saved credential. Moving to
                 another server origin requires its API key again.
                 {service === "prowlarr" &&
-                  " Use an address Whisparr can reach as well: the release link Prowlarr hands over is sent on to Whisparr."}
+                  " Use an address Velvarr can reach: it downloads the torrent file for a release through Prowlarr."}
                 {service === "jellyfin" &&
                   " The external URL is the address your browser uses for playback; the Jellyfin server identity stays the same."}
               </p>
