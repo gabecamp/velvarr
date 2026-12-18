@@ -147,7 +147,12 @@ export function ReleasesSection({
   const headingId = useId();
   const dialogTitleId = useId();
   const own = useMemo(
-    () => latestByKey(mine.data?.requests ?? []),
+    () =>
+      latestByKey(
+        // "rejected" is the retired Whisparr outcome; old rows stay in the
+        // Requests panel but no longer mark the release here.
+        (mine.data?.requests ?? []).filter((r) => r.status !== "rejected"),
+      ),
     [mine.data],
   );
   const instant = account.role === "admin" || account.autoApprove;
