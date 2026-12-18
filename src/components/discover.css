@@ -761,3 +761,10 @@
   color: var(--color-muted);
   font-size: 0.875rem;
 }
+
+.discovery-release-topic {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 0.75rem;
+}

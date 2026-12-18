@@ -418,6 +418,36 @@ export function ReleasesSection({ query }: { query: string }) {
 
 /* ---------- Releases rail (Discover) ---------- */
 
+/** A tile's art frame: a link to the release's PornoLab topic when it has
+ * one (new tab), else an inert frame. */
+function TopicFrame({
+  url,
+  className,
+  label,
+  children,
+}: {
+  url: string | null;
+  className: string;
+  label: string;
+  children: React.ReactNode;
+}) {
+  return url ? (
+    <a
+      className={className}
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`${label}; open the PornoLab topic`}
+    >
+      {children}
+    </a>
+  ) : (
+    <div className={className} role="img" aria-label={label}>
+      {children}
+    </div>
+  );
+}
+
 function ReleaseTileCard({
   tile,
   request,
@@ -461,10 +491,10 @@ function ReleaseTileCard({
           )}
         </a>
       ) : studio && studioArt ? (
-        <div
+        <TopicFrame
+          url={release.infoUrl}
           className="discovery-release-art discovery-release-studio"
-          role="img"
-          aria-label={`${studio.name} artwork; no catalog title found for this release`}
+          label={`${studio.name} artwork; no catalog title found for this release`}
         >
           <ItemImage
             name={studio.name}
@@ -474,11 +504,15 @@ function ReleaseTileCard({
             className="discovery-release-studio-img"
           />
           <span className="discovery-release-likely">{studio.name}</span>
-        </div>
+        </TopicFrame>
       ) : (
-        <div className="discovery-release-plain">
+        <TopicFrame
+          url={release.infoUrl}
+          className="discovery-release-plain"
+          label={release.title}
+        >
           <span className="discovery-release-plain-title">{release.title}</span>
-        </div>
+        </TopicFrame>
       )}
       <div className="discovery-release-info">
         {(match || studio) && (
@@ -493,6 +527,16 @@ function ReleaseTileCard({
           {release.publishDate &&
             ` · ${DATE_FMT.format(new Date(release.publishDate))}`}
         </span>
+        {release.infoUrl && (
+          <a
+            className="link discovery-release-topic"
+            href={release.infoUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            PornoLab topic
+          </a>
+        )}
       </div>
       <div className="discovery-release-actions">
         {request && (
