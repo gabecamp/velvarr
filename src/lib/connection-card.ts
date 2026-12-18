@@ -208,7 +208,9 @@ export async function applyConnectionSave(
   let body: ConnectionPatch;
   try {
     body = input.remove
-      ? { whisparrUrl: "" }
+      ? service === "prowlarr"
+        ? { prowlarrUrl: "" }
+        : { whisparrUrl: "" }
       : connectionPatch(service, state.draft, info);
     if (!input.remove && !connectionDraftChanged(service, state.draft, info)) {
       input.dispatch({ type: "unchanged" });
@@ -228,9 +230,13 @@ export async function applyConnectionSave(
       type: "saved",
       draft: connectionDraft(service, data),
       notice: input.remove
-        ? "Whisparr connection removed."
-        : (service === "jellyfin" ? "Jellyfin" : "Whisparr") +
-          " settings saved.",
+        ? (service === "prowlarr" ? "Prowlarr" : "Whisparr") +
+          " connection removed."
+        : (service === "jellyfin"
+            ? "Jellyfin"
+            : service === "prowlarr"
+              ? "Prowlarr"
+              : "Whisparr") + " settings saved.",
     });
     await input.verify(true);
     return { saved: true };

@@ -24,6 +24,7 @@ import {
   useSession,
 } from "./shared";
 import { acquisitionPhase, acquisitionText } from "../lib/status";
+import { ReleaseRequestsPanel } from "./releases.tsx";
 import "./views.css";
 import type {
   MediaReference,
@@ -676,6 +677,7 @@ export function RequestsView() {
       </div>
 
       {content}
+      <ReleaseRequestsPanel />
     </div>
   );
 }

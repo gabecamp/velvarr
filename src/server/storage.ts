@@ -63,7 +63,7 @@ import { parseDiscordWebhook } from "../lib/discord-settings.ts";
 
 // Schema identity: application_id spells 'VLVR', user_version is the schema version.
 const APP_ID = 0x564c5652;
-const SCHEMA_VERSION = 20;
+const SCHEMA_VERSION = 21;
 // ponytail: fixed 7-day session TTL; make it an env knob only if an operator asks.
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const BUSY_TIMEOUT_MS = 5000;
@@ -588,6 +588,48 @@ const MIGRATIONS: Record<number, string> = {
     CREATE UNIQUE INDEX tpdb_merge_submissions_pair
       ON tpdb_merge_submissions (pair_key);
   `,
+  21: `
+    -- Additive: release requests (Prowlarr releases sent to Whisparr). Their
+    -- own table, never catalog identity: a release has no TPDB/StashDB id.
+    -- IF NOT EXISTS keeps a rewound test database replayable. The intent row
+    -- is written BEFORE the network call; a 'grabbing' row a crash leaves
+    -- behind is recovered to 'unknown', never re-sent blindly. One release
+    -- is active once per account, and 'grabbing'/'grabbed'/'unknown' holds a
+    -- release for the whole instance, so two accounts cannot both send it.
+    CREATE TABLE IF NOT EXISTS release_requests (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+      release_key TEXT NOT NULL,
+      guid TEXT NOT NULL,
+      indexer_id INTEGER NOT NULL,
+      indexer TEXT NOT NULL,
+      title TEXT NOT NULL,
+      size INTEGER,
+      status TEXT NOT NULL CHECK (
+        status IN (
+          'pending', 'approved', 'grabbing', 'grabbed', 'rejected',
+          'failed', 'unknown', 'declined', 'cancelled'
+        )
+      ),
+      detail TEXT,
+      auto_approved INTEGER NOT NULL DEFAULT 0 CHECK (auto_approved IN (0, 1)),
+      decided_by TEXT REFERENCES accounts (id) ON DELETE SET NULL,
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER,
+      attempt_at INTEGER,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS release_requests_active_intent
+      ON release_requests (account_id, release_key)
+      WHERE status IN ('pending', 'approved', 'grabbing', 'grabbed', 'unknown');
+    CREATE UNIQUE INDEX IF NOT EXISTS release_requests_one_grab
+      ON release_requests (release_key)
+      WHERE status IN ('grabbing', 'grabbed', 'unknown');
+    CREATE INDEX IF NOT EXISTS release_requests_account
+      ON release_requests (account_id, created_at);
+    CREATE INDEX IF NOT EXISTS release_requests_status
+      ON release_requests (status, created_at);
+  `,
 };
 
 let db: DatabaseSync | null = null;
@@ -1049,6 +1091,15 @@ function S(): Statements {
   return stmts;
 }
 
+/** The open database and its transaction wrapper, for the release-request
+ * module that owns its own table and statements. */
+export function database(): DatabaseSync {
+  return open();
+}
+export function transaction<T>(fn: () => T): T {
+  return inTransaction(open(), fn);
+}
+
 function inTransaction<T>(d: DatabaseSync, fn: () => T): T {
   d.exec("BEGIN IMMEDIATE");
   try {
@@ -1286,6 +1337,23 @@ function assertConfigShape(config: IntegrationConfig): void {
         400,
         "invalid_config",
         "Whisparr path mappings are incomplete",
+      );
+    }
+  }
+  if (config.prowlarr !== undefined) {
+    const p = config.prowlarr;
+    if (
+      typeof p !== "object" ||
+      p === null ||
+      typeof p.url !== "string" ||
+      !p.url ||
+      typeof p.apiKey !== "string" ||
+      !p.apiKey
+    ) {
+      throw new AppError(
+        400,
+        "invalid_config",
+        "Prowlarr configuration is incomplete",
       );
     }
   }
@@ -1894,7 +1962,10 @@ function rowToAcquisition(row: AcquisitionRow): AcquisitionRecord {
 // index: matching a code prefix or an index name never fired.
 const SQLITE_UNIQUE_ERRCODES: Record<number, true> = { 1555: true, 2067: true };
 
-function isUniqueConflict(e: unknown, columns: readonly string[]): boolean {
+export function isUniqueConflict(
+  e: unknown,
+  columns: readonly string[],
+): boolean {
   return (
     e instanceof Error &&
     "errcode" in e &&

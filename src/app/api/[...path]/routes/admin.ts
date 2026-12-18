@@ -35,6 +35,7 @@ import {
   AppError,
   upstreamCheckError,
   validateBaseUrl,
+  validateToken,
 } from "../../../../server/http.ts";
 import {
   getServer,
@@ -61,6 +62,7 @@ import {
   testProseChat,
 } from "../../../../server/prose-chat.ts";
 import { getWhisparrStatus } from "../../../../server/whisparr.ts";
+import { getProwlarrStatus } from "../../../../server/prowlarr.ts";
 import {
   discordConfiguration,
   parseDiscordWebhook,
@@ -83,6 +85,12 @@ export function integrationsShape(config: IntegrationConfig) {
           apiKeyConfigured: config.whisparr.apiKey.length > 0,
           delivery: config.whisparr.delivery ?? null,
           pathMappings: config.whisparr.pathMappings ?? [],
+        }
+      : null,
+    prowlarr: config.prowlarr
+      ? {
+          url: config.prowlarr.url,
+          apiKeyConfigured: config.prowlarr.apiKey.length > 0,
         }
       : null,
     judgment: judgmentConfiguration(config.providers),
@@ -620,6 +628,47 @@ export function nextWhisparr(
   };
 }
 
+const PROWLARR_FIELDS = ["prowlarrUrl", "prowlarrApiKey"];
+
+/** Prowlarr patch: a blank URL removes the connection. A stored key follows
+ * its URL only within one origin, like Whisparr. */
+export function nextProwlarr(
+  current: IntegrationConfig["prowlarr"],
+  body: Record<string, unknown>,
+): IntegrationConfig["prowlarr"] {
+  const url = optionalText(body, "prowlarrUrl", 2048);
+  const supplied = optionalText(body, "prowlarrApiKey", 512);
+  if (url === undefined) {
+    if (supplied !== undefined)
+      throw new AppError(
+        400,
+        "invalid_field",
+        "A Prowlarr API key requires a Prowlarr URL.",
+      );
+    return current;
+  }
+  if (url === "") {
+    if (supplied !== undefined)
+      throw new AppError(
+        400,
+        "invalid_field",
+        "A Prowlarr API key requires a Prowlarr URL; clear the key to remove Prowlarr.",
+      );
+    return undefined;
+  }
+  const apiKey = savedKeyForUrl({
+    url,
+    saved: current,
+    supplied,
+    messages: {
+      missing: "Prowlarr API key is required with a Prowlarr URL.",
+      moved:
+        "Prowlarr API key is required when the Prowlarr URL moves to a different origin.",
+    },
+  });
+  return { url: validateBaseUrl(url), apiKey: validateToken(apiKey.trim()) };
+}
+
 /** Provider-card PATCH fields: the credential/judgment values plus the
  * rejected-key clear guards. A guarded clear must stay on the
  * provider-only path — that path writes synchronously, so the
@@ -775,6 +824,7 @@ export async function adminUpdateIntegrations(
     const patched: IntegrationConfig = {
       jellyfin: current.jellyfin,
       ...(current.whisparr ? { whisparr: current.whisparr } : {}),
+      ...(current.prowlarr ? { prowlarr: current.prowlarr } : {}),
       ...(providers ? { providers } : {}),
       ...(discord ? { discord } : {}),
     };
@@ -795,6 +845,23 @@ export async function adminUpdateIntegrations(
     const patched: IntegrationConfig = {
       jellyfin: current.jellyfin,
       ...(whisparr ? { whisparr } : {}),
+      ...(current.prowlarr ? { prowlarr: current.prowlarr } : {}),
+      ...(current.providers ? { providers: current.providers } : {}),
+      ...(discord ? { discord } : {}),
+    };
+    saveConfig(patched);
+    return json(integrationsShape(patched));
+  }
+  // Prowlarr-only saves, likewise independent of Jellyfin and Whisparr.
+  if (
+    bodyKeys.length > 0 &&
+    bodyKeys.every((k) => PROWLARR_FIELDS.includes(k))
+  ) {
+    const prowlarr = nextProwlarr(current.prowlarr, body);
+    const patched: IntegrationConfig = {
+      jellyfin: current.jellyfin,
+      ...(current.whisparr ? { whisparr: current.whisparr } : {}),
+      ...(prowlarr ? { prowlarr } : {}),
       ...(current.providers ? { providers: current.providers } : {}),
       ...(discord ? { discord } : {}),
     };
@@ -811,12 +878,14 @@ export async function adminUpdateIntegrations(
     throw new AppError(409, "not_initialized", "Setup has not been completed.");
   // No await separates this read from the save. Omitted fields stay current.
   const whisparr = nextWhisparr(current.whisparr, body);
+  const prowlarr = nextProwlarr(current.prowlarr, body);
   const providers = nextProviderCredentials(current.providers, body);
   discord = nextDiscord(current.discord, body);
   const config: IntegrationConfig = {
     // Keep the probed address and key together, but preserve live library ids.
     jellyfin: { ...jellyfin, libraryIds: current.jellyfin.libraryIds },
     ...(whisparr ? { whisparr } : {}),
+    ...(prowlarr ? { prowlarr } : {}),
     ...(providers ? { providers } : {}),
     ...(discord ? { discord } : {}),
   };
@@ -841,6 +910,9 @@ async function upstreamAsStatus(
 }
 export async function adminWhisparr(ctx: AuthContext): Promise<Response> {
   return json(await upstreamAsStatus(() => getWhisparrStatus(ctx.config)));
+}
+export async function adminProwlarr(ctx: AuthContext): Promise<Response> {
+  return json(await upstreamAsStatus(() => getProwlarrStatus(ctx.config)));
 }
 export async function adminJellyfin(ctx: AuthContext): Promise<Response> {
   return json(await upstreamAsStatus(() => getJellyfinStatus(ctx.config)));
@@ -1029,6 +1101,46 @@ export async function adminWhisparrTest(
   );
 }
 
+/** Draft test for the Prowlarr card: the typed values, nothing saved. The
+ * save path's origin rule applies to a blank key. */
+export async function adminProwlarrTest(
+  request: Request,
+  ctx: AuthContext,
+): Promise<Response> {
+  const body = await readAdminJson(request, ctx);
+  const rawUrl = optionalText(body, "url", 2048);
+  const suppliedKey = optionalText(body, "apiKey", 512);
+  if (rawUrl === undefined || rawUrl.trim() === "") {
+    if (suppliedKey !== undefined && suppliedKey.trim() !== "")
+      throw new AppError(
+        400,
+        "invalid_field",
+        "A Prowlarr API key requires a Prowlarr URL; clear the key to remove Prowlarr.",
+      );
+    return json(
+      await getProwlarrStatus({ ...ctx.config, prowlarr: undefined }),
+    );
+  }
+  const url = validateBaseUrl(rawUrl);
+  const apiKey = validateToken(
+    savedKeyForUrl({
+      url,
+      saved: ctx.config.prowlarr,
+      supplied: suppliedKey?.trim(),
+      messages: {
+        missing: "Prowlarr API key is required with a Prowlarr URL.",
+        moved:
+          "Prowlarr API key is required when the Prowlarr URL moves to a different origin.",
+      },
+    }),
+  );
+  return json(
+    await upstreamAsStatus(() =>
+      getProwlarrStatus({ ...ctx.config, prowlarr: { url, apiKey } }),
+    ),
+  );
+}
+
 import type { RouteDef } from "../admission.ts";
 
 export const routes: RouteDef[] = [
@@ -1068,6 +1180,18 @@ export const routes: RouteDef[] = [
     segments: ["admin", "whisparr"],
     auth: "admin",
     run: async (ctx) => adminWhisparr(ctx),
+  },
+  {
+    method: "GET",
+    segments: ["admin", "prowlarr"],
+    auth: "admin",
+    run: async (ctx) => adminProwlarr(ctx),
+  },
+  {
+    method: "POST",
+    segments: ["admin", "prowlarr", "test"],
+    auth: "admin",
+    run: async (ctx, request) => adminProwlarrTest(request, ctx),
   },
   {
     method: "GET",

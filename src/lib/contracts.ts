@@ -810,6 +810,9 @@ export type IntegrationConfig = {
     serverId: string;
     libraryIds: string[];
   };
+  /** Optional Prowlarr connection: release search for the Releases section.
+   * The key stays server-side; responses only say whether one is set. */
+  prowlarr?: { url: string; apiKey: string };
   whisparr?: {
     url: string;
     apiKey: string;

@@ -1,0 +1,509 @@
+"use client";
+
+import { useCallback, useId, useMemo, useRef, useState } from "react";
+import {
+  api,
+  ErrorPanel,
+  messageOf,
+  useApiGet,
+  useSession,
+} from "./shared.tsx";
+import type {
+  ReleaseRequestList,
+  ReleaseRequestStatus,
+  ReleaseRequestView,
+  ReleaseSearchResponse,
+  ReleaseView,
+} from "../lib/releases.ts";
+import "./views.css";
+
+const NUM_FMT = new Intl.NumberFormat();
+const DATE_FMT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+export function formatSize(bytes: number | null): string {
+  if (bytes === null) return "Size unknown";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? value : value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`;
+}
+
+const STATUS_LABEL: Record<ReleaseRequestStatus, string> = {
+  pending: "Awaiting approval",
+  approved: "Approved",
+  grabbing: "Sending",
+  grabbed: "Sent to Whisparr",
+  rejected: "Rejected by Whisparr",
+  failed: "Failed",
+  unknown: "Outcome unknown",
+  declined: "Declined",
+  cancelled: "Cancelled",
+};
+
+// Reuses the request badge palette: one data-state vocabulary everywhere.
+const STATUS_STATE: Record<ReleaseRequestStatus, string> = {
+  pending: "requested",
+  approved: "approved",
+  grabbing: "processing",
+  grabbed: "approved",
+  rejected: "declined",
+  failed: "declined",
+  unknown: "paused",
+  declined: "declined",
+  cancelled: "cancelled",
+};
+
+/** A release can be asked for again once its last request ended without
+ * holding it. */
+const RETRYABLE: readonly ReleaseRequestStatus[] = [
+  "rejected",
+  "failed",
+  "declined",
+  "cancelled",
+];
+
+function StatusBadge({ status }: { status: ReleaseRequestStatus }) {
+  return (
+    <span className="state-badge" data-state={STATUS_STATE[status]}>
+      {STATUS_LABEL[status]}
+    </span>
+  );
+}
+
+/** The newest request per release key (the list is newest first). */
+function latestByKey(
+  requests: ReleaseRequestView[],
+): Map<string, ReleaseRequestView> {
+  const map = new Map<string, ReleaseRequestView>();
+  for (const r of requests)
+    if (!map.has(r.releaseKey)) map.set(r.releaseKey, r);
+  return map;
+}
+
+/* ---------- Releases section (Search) ---------- */
+
+export function ReleasesSection({ query }: { query: string }) {
+  const { account } = useSession();
+  const search = useApiGet<ReleaseSearchResponse>(
+    `/api/releases?q=${encodeURIComponent(query)}`,
+    [query],
+    { fresh: true },
+  );
+  const mine = useApiGet<ReleaseRequestList>(
+    "/api/releases/requests",
+    [query],
+    { fresh: true },
+  );
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [target, setTarget] = useState<ReleaseView | null>(null);
+  const [outcome, setOutcome] = useState<{
+    key: string;
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
+  const dialogTitleId = useId();
+  const own = useMemo(
+    () => latestByKey(mine.data?.requests ?? []),
+    [mine.data],
+  );
+  const instant = account.role === "admin" || account.autoApprove;
+
+  const submit = useCallback(
+    async (release: ReleaseView) => {
+      setPendingKey(release.key);
+      setOutcome(null);
+      try {
+        const res = await api<{ request: ReleaseRequestView }>(
+          "/api/releases/requests",
+          {
+            method: "POST",
+            body: JSON.stringify({ releaseKey: release.key }),
+          },
+        );
+        const s = res.request.status;
+        setOutcome({
+          key: release.key,
+          ok: s === "pending" || s === "grabbed" || s === "approved",
+          message:
+            s === "grabbed"
+              ? "Sent to Whisparr."
+              : s === "pending"
+                ? "Requested. A moderator has to approve it before it is sent."
+                : (res.request.detail ?? STATUS_LABEL[s]),
+        });
+      } catch (err) {
+        setOutcome({ key: release.key, ok: false, message: messageOf(err) });
+      } finally {
+        setPendingKey(null);
+        mine.reload();
+      }
+    },
+    [mine],
+  );
+
+  const check = useCallback(
+    async (request: ReleaseRequestView) => {
+      setPendingKey(request.releaseKey);
+      setOutcome(null);
+      try {
+        const res = await api<{ request: ReleaseRequestView }>(
+          `/api/releases/requests/${request.id}/check`,
+          { method: "POST" },
+        );
+        setOutcome({
+          key: request.releaseKey,
+          ok: res.request.status === "grabbed",
+          message: res.request.detail ?? STATUS_LABEL[res.request.status],
+        });
+      } catch (err) {
+        setOutcome({
+          key: request.releaseKey,
+          ok: false,
+          message: messageOf(err),
+        });
+      } finally {
+        setPendingKey(null);
+        mine.reload();
+      }
+    },
+    [mine],
+  );
+
+  // Without Prowlarr the section does not exist.
+  if (search.data && !search.data.configured) return null;
+
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="search-section mt-12 border-t border-edge pt-8"
+    >
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 id={headingId} className="text-lg font-semibold tracking-tight">
+          Releases
+        </h3>
+        {search.data && (
+          <span className="chip">
+            {NUM_FMT.format(search.data.releases.length)}
+          </span>
+        )}
+      </div>
+      <p className="mt-1 text-xs text-muted">
+        Torrent and indexer results from Prowlarr, separate from the catalogs
+        above. Grab sends a release to Whisparr, which accepts it only when its
+        title matches a movie already in Whisparr&rsquo;s library.
+      </p>
+      <div className="mt-3">
+        {search.error ? (
+          <ErrorPanel
+            title="Releases unavailable"
+            message={search.error}
+            onRetry={search.reload}
+          />
+        ) : search.loading || !search.data ? (
+          <div className="panel p-4 text-sm text-muted" role="status">
+            Searching your indexers…
+          </div>
+        ) : search.data.releases.length === 0 ? (
+          <div className="panel p-4 text-sm text-muted">
+            No releases found for “{search.data.query}”.
+          </div>
+        ) : (
+          <>
+            {!search.data.grabEnabled && (
+              <p className="mb-3 text-sm text-muted" role="note">
+                Whisparr is not set up to receive releases, so Grab is off. An
+                administrator can enable delivery in Settings.
+              </p>
+            )}
+            <ul className="grid gap-2">
+              {search.data.releases.map((release) => {
+                const request = own.get(release.key);
+                const held = request && !RETRYABLE.includes(request.status);
+                const busy = pendingKey === release.key;
+                const note =
+                  outcome?.key === release.key
+                    ? outcome
+                    : request?.detail && request.status !== "grabbed"
+                      ? { ok: false, message: request.detail }
+                      : null;
+                return (
+                  <li key={release.key} className="panel p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="break-words text-sm font-medium">
+                          {release.infoUrl ? (
+                            <a
+                              className="link"
+                              href={release.infoUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {release.title}
+                            </a>
+                          ) : (
+                            release.title
+                          )}
+                        </div>
+                        <div className="mt-1 text-xs text-muted">
+                          {release.indexer}
+                          {" · "}
+                          {formatSize(release.size)}
+                          {release.seeders !== null && (
+                            <>
+                              {" · "}
+                              {NUM_FMT.format(release.seeders)} seeders
+                              {release.leechers !== null &&
+                                `, ${NUM_FMT.format(release.leechers)} leechers`}
+                            </>
+                          )}
+                          {release.publishDate &&
+                            ` · ${DATE_FMT.format(new Date(release.publishDate))}`}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {request && <StatusBadge status={request.status} />}
+                        {request?.status === "unknown" && (
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={busy}
+                            onClick={() => void check(request)}
+                          >
+                            Check status
+                          </button>
+                        )}
+                        {!held && (
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={busy || !search.data!.grabEnabled}
+                            aria-busy={busy || undefined}
+                            onClick={() => {
+                              setTarget(release);
+                              dialog.current?.showModal();
+                            }}
+                          >
+                            {busy ? "Sending…" : "Grab"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {note && (
+                      <p
+                        className={
+                          "mt-2 text-sm " +
+                          (note.ok ? "text-muted" : "bulk-error")
+                        }
+                        role={note.ok ? "status" : "alert"}
+                      >
+                        {note.message}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {search.data.truncated && (
+              <p className="mt-3 text-xs text-muted">
+                Showing the {search.data.releases.length} best-seeded results.
+                Narrow the search to see others.
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      <dialog
+        ref={dialog}
+        className="bulk-dialog"
+        aria-labelledby={dialogTitleId}
+      >
+        <div className="p-5">
+          <h3 id={dialogTitleId} className="font-semibold">
+            Grab this release?
+          </h3>
+          <p className="mt-2 break-words text-sm">{target?.title}</p>
+          <p className="mt-2 text-sm text-muted">
+            {target ? `${target.indexer} · ${formatSize(target.size)}. ` : ""}
+            {instant
+              ? "It is sent to Whisparr now. Whisparr may still refuse it if no matching title is in its library."
+              : "A moderator has to approve it before it is sent to Whisparr."}
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => dialog.current?.close()}
+            >
+              Not now
+            </button>
+            <button
+              type="button"
+              className="btn btn-accent"
+              onClick={() => {
+                dialog.current?.close();
+                if (target) void submit(target);
+              }}
+            >
+              {instant ? "Grab release" : "Request release"}
+            </button>
+          </div>
+        </div>
+      </dialog>
+    </section>
+  );
+}
+
+/* ---------- Release requests (Requests page) ---------- */
+
+export function ReleaseRequestsPanel() {
+  const { account } = useSession();
+  const staff = account.role === "admin" || account.role === "moderator";
+  const list = useApiGet<ReleaseRequestList>(
+    `/api/releases/requests?scope=${staff ? "all" : "mine"}`,
+    [staff],
+    { fresh: true },
+  );
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [rowError, setRowError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
+  const headingId = useId();
+
+  async function act(
+    r: ReleaseRequestView,
+    call: () => Promise<unknown>,
+  ): Promise<void> {
+    setBusyId(r.id);
+    setRowError(null);
+    try {
+      await call();
+    } catch (err) {
+      setRowError({ id: r.id, message: messageOf(err) });
+    } finally {
+      setBusyId(null);
+      list.reload();
+    }
+  }
+  const decide = (r: ReleaseRequestView, decision: string) =>
+    act(r, () =>
+      api(`/api/releases/requests/${r.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ decision }),
+      }),
+    );
+
+  const requests = list.data?.requests ?? [];
+  // Nothing to show and nothing wrong: the panel stays out of the way.
+  if (!list.error && requests.length === 0) return null;
+
+  return (
+    <section aria-labelledby={headingId} className="mt-12">
+      <h3 id={headingId} className="text-lg font-semibold tracking-tight">
+        Release requests
+      </h3>
+      <p className="mt-1 text-xs text-muted">
+        Prowlarr releases sent to Whisparr. Separate from title requests above.
+      </p>
+      <div className="mt-3">
+        {list.error ? (
+          <ErrorPanel
+            title="Release requests unavailable"
+            message={list.error}
+            onRetry={list.reload}
+          />
+        ) : (
+          <ul className="grid gap-2">
+            {requests.map((r) => {
+              const busy = busyId === r.id;
+              const own =
+                r.requestedById === undefined || r.requestedById === account.id;
+              return (
+                <li key={r.id} className="panel p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="break-words text-sm font-medium">
+                        {r.title}
+                      </div>
+                      <div className="mt-1 text-xs text-muted">
+                        {r.indexer}
+                        {" · "}
+                        {formatSize(r.size)}
+                        {r.requestedBy && ` · ${r.requestedBy}`}
+                        {" · "}
+                        {DATE_FMT.format(new Date(r.createdAt))}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge status={r.status} />
+                      {staff && r.status === "pending" && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={busy}
+                            onClick={() => void decide(r, "approved")}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={busy}
+                            onClick={() => void decide(r, "declined")}
+                          >
+                            Decline
+                          </button>
+                        </>
+                      )}
+                      {own && r.status === "pending" && (
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          disabled={busy}
+                          onClick={() => void decide(r, "cancelled")}
+                        >
+                          Cancel request
+                        </button>
+                      )}
+                      {r.status === "unknown" && (
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={busy}
+                          onClick={() =>
+                            void act(r, () =>
+                              api(`/api/releases/requests/${r.id}/check`, {
+                                method: "POST",
+                              }),
+                            )
+                          }
+                        >
+                          Check status
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {r.detail && r.status !== "grabbed" && (
+                    <p className="mt-2 text-sm text-muted">{r.detail}</p>
+                  )}
+                  {rowError?.id === r.id && (
+                    <p className="bulk-error mt-2 text-sm" role="alert">
+                      {rowError.message}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}

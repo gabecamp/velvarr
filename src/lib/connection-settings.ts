@@ -1,6 +1,6 @@
 import type { WhisparrDelivery, WhisparrPathMapping } from "./contracts.ts";
 
-export type ConnectionService = "jellyfin" | "whisparr";
+export type ConnectionService = "jellyfin" | "whisparr" | "prowlarr";
 export type ConnectionsInfo = {
   jellyfin: {
     url: string;
@@ -15,6 +15,8 @@ export type ConnectionsInfo = {
     delivery: WhisparrDelivery | null;
     pathMappings: WhisparrPathMapping[];
   } | null;
+  /** Optional: absent or null when Prowlarr is not set up. */
+  prowlarr?: { url: string; apiKeyConfigured: boolean } | null;
 };
 export type ConnectionDraft = {
   url: string;
@@ -32,6 +34,8 @@ export type ConnectionPatch = {
   jellyfinApiKey?: string;
   whisparrUrl?: string;
   whisparrApiKey?: string;
+  prowlarrUrl?: string;
+  prowlarrApiKey?: string;
   delivery?: WhisparrDelivery;
   pathMappings?: WhisparrPathMapping[];
 };
@@ -63,17 +67,19 @@ export function connectionDraftChanged(
   const values = (value: ConnectionDraft) =>
     service === "jellyfin"
       ? [value.url.trim(), value.externalUrl.trim()]
-      : [
-          value.url.trim(),
-          value.deliveryEnabled,
-          value.rootFolderPath.trim(),
-          value.qualityProfileId,
-          value.searchOnAdd,
-          value.pathMappings.map((pair) => [
-            pair.whisparrPrefix.trim(),
-            pair.jellyfinPrefix.trim(),
-          ]),
-        ];
+      : service === "prowlarr"
+        ? [value.url.trim()]
+        : [
+            value.url.trim(),
+            value.deliveryEnabled,
+            value.rootFolderPath.trim(),
+            value.qualityProfileId,
+            value.searchOnAdd,
+            value.pathMappings.map((pair) => [
+              pair.whisparrPrefix.trim(),
+              pair.jellyfinPrefix.trim(),
+            ]),
+          ];
   return (
     draft.apiKey.trim() !== "" ||
     JSON.stringify(values(draft)) !== JSON.stringify(values(saved))
@@ -95,6 +101,15 @@ export function connectionFieldErrors(
       errors.url = "Jellyfin URL and external URL are required.";
     if (!draft.externalUrl.trim())
       errors.externalUrl = "Jellyfin URL and external URL are required.";
+    return errors;
+  }
+  if (service === "prowlarr") {
+    if (!draft.url.trim())
+      errors.url = info.prowlarr
+        ? "Enter a Prowlarr URL, or use Remove connection to remove it."
+        : "Enter a Prowlarr URL and API key, then save to check the connection.";
+    else if (!info.prowlarr?.apiKeyConfigured && !draft.apiKey.trim())
+      errors.apiKey = "A Prowlarr API key is required for a new connection.";
     return errors;
   }
   if (!draft.url.trim()) {
@@ -136,6 +151,12 @@ export function connectionPatch(
       jellyfinUrl: url,
       jellyfinExternalUrl: externalUrl,
       ...(apiKey ? { jellyfinApiKey: apiKey } : {}),
+    };
+  }
+  if (service === "prowlarr") {
+    return {
+      prowlarrUrl: url,
+      ...(apiKey ? { prowlarrApiKey: apiKey } : {}),
     };
   }
   const hasDelivery = draft.deliveryEnabled || Boolean(info.whisparr?.delivery);

@@ -1,6 +1,6 @@
 # Connection settings
 
-Administrators manage Jellyfin and Whisparr in **Settings → Connections**.
+Administrators manage Jellyfin, Whisparr, and optionally Prowlarr in **Settings → Connections**.
 Each service uses the same compact cards and status indicators as **Metadata
 providers** and **AI**. See the [metadata providers guide](metadata-providers.md)
 for those credentials and the [AI guide](ai.md) for the AI cards.
@@ -12,7 +12,7 @@ cards wait.
 
 ## Edit a connection
 
-1. Choose **Edit** on Jellyfin or Whisparr.
+1. Choose **Edit** on Jellyfin, Whisparr, or Prowlarr.
 2. Update that service's fields. Leave a configured API key blank to keep it.
 3. Choose **Save**, or **Cancel** to discard the draft.
 
@@ -67,3 +67,23 @@ ignored when saving.
 **Remove connection** asks for confirmation before removing the saved Whisparr
 URL, credential, delivery settings, and path mappings. Choose **Keep connection**
 to return to the editor without changing anything.
+
+## Prowlarr
+
+Prowlarr is optional. With it, Search shows a **Releases** section; without it
+the section does not appear. The editor has a URL and an API key (Prowlarr →
+Settings → General → API Key). The URL follows the same rules as the other
+connections: `https`, or `http` for loopback and, with `VELVARR_ALLOW_HTTP=1`,
+private addresses. The key is stored encrypted, never shown again, and never sent
+to a browser; a blank key keeps the saved one, and moving to another server
+origin asks for it again. **Check connection** reads Prowlarr's status and
+indexer list with the typed values, without saving.
+
+Use an address that Whisparr can reach as well (for example `http://prowlarr:9696`
+on a shared Docker network). A release's download link comes from Prowlarr and is
+sent on to Whisparr; it contains the Prowlarr key, which is why Velvarr never
+passes it to a browser. Whisparr keeps that link in its own history.
+
+Releases are sent only while Whisparr is configured and **Send approved requests
+to Whisparr** (delivery) is on. **Remove connection** removes the saved URL and
+credential; release requests already made stay.

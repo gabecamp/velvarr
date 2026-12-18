@@ -23,6 +23,7 @@ import {
   useParamsSetter,
 } from "./shared.tsx";
 import { NotConfiguredLine } from "./discover.tsx";
+import { ReleasesSection } from "./releases.tsx";
 import "./views.css";
 
 // Displayed totals: locale digit grouping, one format on every count.
@@ -296,6 +297,21 @@ export function SearchView() {
         </div>
       </div>
 
+      {ready && (
+        <p className="mt-3 text-sm text-muted">
+          Or search{" "}
+          <a
+            className="link"
+            href={`https://pornolab.net/forum/tracker.php?nm=${encodeURIComponent(q)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            PornoLab
+          </a>{" "}
+          directly (opens in a new tab; needs its own account).
+        </p>
+      )}
+
       <div className="mt-6">
         {!ready ? (
           <div className="panel p-8 text-center" role="note">
@@ -356,6 +372,7 @@ export function SearchView() {
             ))}
           </>
         )}
+        {ready && <ReleasesSection query={q} />}
       </div>
     </section>
   );
