@@ -23,6 +23,10 @@ const storage = await import("../src/server/storage.ts");
 const prowlarr = await import("../src/server/prowlarr.ts");
 const rm = await import("../src/server/release-match.ts");
 const discover = await import("../src/app/api/[...path]/routes/discover.ts");
+const releaseRoutes =
+  await import("../src/app/api/[...path]/routes/releases.ts");
+const ri = await import("../src/server/release-images.ts");
+const sharp = (await import("sharp")).default;
 type AuthContext = import("../src/app/api/[...path]/admission.ts").AuthContext;
 
 const PKEY = "prowlarr-secret-key-0123456789";
@@ -886,5 +890,183 @@ test("the rail search: that indexer only, newest first, posters and Grab, rules 
     );
   } finally {
     rm.setCatalogSearchForTest(undefined);
+  }
+});
+
+// --- covers and screenshots from the topic page ------------------------------
+
+const topicPage = (t: number, withImages: boolean) =>
+  `<div class="post_body">${
+    withImages
+      ? `<var class="postImg postImgAligned" title="https://i129.fastpic.org/big/cover${t}.webp"></var>` +
+        [1, 2, 3]
+          .map(
+            (i) =>
+              `<var class="postImg" title="https://i129.fastpic.org/thumb/s${t}-${i}.jpeg"></var>`,
+          )
+          .join("")
+      : "no images"
+  }</div><!--/post_body-->`;
+const withTopic = (n: number, title: string, t: number | null) => ({
+  ...view(n, title),
+  infoUrl: t ? `https://pornolab.net/forum/viewtopic.php?t=${t}` : null,
+});
+
+test("the poster chain with covers: match, likely, cover, studio art, text; a hidden title shows nothing of itself", async () => {
+  boot();
+  rm.resetMatchCache();
+  ri.resetImageCaches();
+  ri.setPageSpacingForTest(0);
+  rm.setCatalogSearchForTest(async (q) => {
+    const query = (q as { query?: string }).query ?? "";
+    if (q.kind === "studio")
+      return page(
+        query === "NewSensations"
+          ? [
+              detail("New Sensations", {
+                reference: { provider: "tpdb", kind: "studio", id: "s" },
+                logoUrl: "/api/art/ns-logo.png",
+              }),
+            ]
+          : [],
+      );
+    if (query === "Exact Scene")
+      return page([detail("Exact Scene", { studio: { name: "Brazzers" } })]);
+    if (query === "Exact Hidden")
+      return page([
+        detail("Exact Hidden", {
+          studio: { name: "Brazzers" },
+          tags: [{ id: "t1", name: "Hidden Thing" }],
+        }),
+      ]);
+    if (query === "My Hotwife Loves BBC")
+      return page([
+        detail("My Hotwife Loves BBC Uncut", {
+          studio: { name: "New Sensations" },
+        }),
+      ]);
+    return page([]);
+  });
+  ri.setTransportForTest(async (url) => {
+    const t = Number(/t=(\d+)/.exec(url)?.[1]);
+    return {
+      status: 200,
+      contentType: "text/html",
+      bytes: new TextEncoder().encode(topicPage(t, t !== 54)),
+    };
+  });
+  const list = [
+    withTopic(1, "Exact Scene (Brazzers) [2026, 1080p]", 51),
+    withTopic(2, NS_POST, 52),
+    withTopic(
+      3,
+      "[NewSensations.com] Nobody - Unknown Title (01.01.2025) [2025, 1080p]",
+      53,
+    ),
+    withTopic(
+      4,
+      "[NewSensations.com] Nobody - Other Title (02.01.2025) [2025, 1080p]",
+      54,
+    ),
+    withTopic(5, "Lonely Title (Nowhere Studios) [2025, 1080p]", null),
+    withTopic(6, "Exact Hidden (Brazzers) [2026, 1080p]", 55),
+  ];
+  const hiddenTags = [{ name: "Hidden Thing" }];
+  try {
+    // The first load reads no topic page itself: tiles come without images
+    // and the rail is told there is more to fetch.
+    const first = await rm.releaseTiles(list, hiddenTags);
+    assert.ok(first.pending > 0);
+    assert.ok(first.items.every((t) => t.images === undefined));
+    await Promise.all(list.map((r) => ri.loadTopicImages(r.infoUrl ?? "")));
+    await new Promise((r) => setTimeout(r, 50));
+    const { items, pending } = await rm.releaseTiles(list, hiddenTags);
+    assert.equal(pending, 0);
+    const [strict, likely, cover, studio, text, hidden] = items;
+    assert.equal(strict!.match?.title, "Exact Scene");
+    assert.ok(strict!.images?.cover, "screenshots stay on a matched tile");
+    assert.equal(likely!.likely, true);
+    // Cover before studio art, though the studio is recognised.
+    assert.equal(cover!.match, undefined);
+    assert.equal(cover!.images?.cover, "53-0");
+    assert.deepEqual(cover!.images?.shots, ["53-1", "53-2", "53-3"]);
+    assert.equal(cover!.studio, undefined);
+    // A topic with no images falls to the studio's art.
+    assert.equal(studio!.images, undefined);
+    assert.equal(studio!.studio?.name, "New Sensations");
+    assert.deepEqual(text, { release: list[4] });
+    assert.deepEqual(hidden, { release: list[5] });
+    // Opaque refs only: no image host, original URL or path on the wire.
+    const wire = JSON.stringify(items);
+    for (const bad of ["fastpic", "i129", "cover5", ".webp", ".jpeg"])
+      assert.ok(!wire.includes(bad), bad);
+  } finally {
+    ri.setTransportForTest(undefined);
+    ri.setPageSpacingForTest(undefined);
+    rm.setCatalogSearchForTest(undefined);
+  }
+});
+
+test("GET /api/releases/image/:ref serves a resized image and never the original", async () => {
+  boot();
+  ri.resetImageCaches();
+  ri.setPageSpacingForTest(0);
+  const big = await sharp({
+    create: { width: 900, height: 1300, channels: 3, background: "#224466" },
+  })
+    .png()
+    .toBuffer();
+  ri.setTransportForTest(async (url) =>
+    url.startsWith("https://pornolab.net/")
+      ? {
+          status: 200,
+          contentType: "text/html",
+          bytes: new TextEncoder().encode(topicPage(61, true)),
+        }
+      : { status: 200, contentType: "image/png", bytes: big },
+  );
+  const route = releaseRoutes.routes.find(
+    (r) => r.segments.join("/") === "releases/image/:ref",
+  )!;
+  assert.equal(route.auth, "session");
+  const call = (ref: string, qs = "") =>
+    route.run(ctx(), new Request(`http://x/api/releases/image/${ref}${qs}`), {
+      ref,
+    });
+  try {
+    await ri.loadTopicImages("https://pornolab.net/forum/viewtopic.php?t=61");
+    const res = await call("61-0", "?w=400");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "image/webp");
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.match(res.headers.get("content-security-policy") ?? "", /sandbox/);
+    const body = Buffer.from(await res.arrayBuffer());
+    assert.ok((await sharp(body).metadata()).width! < 900, "resized");
+    const heads = JSON.stringify([...res.headers]);
+    assert.ok(!heads.includes("fastpic") && !heads.includes(PKEY));
+    // A repeat with the stored ETag is a 304.
+    const again = await route.run(
+      ctx(),
+      new Request("http://x/api/releases/image/61-0?w=400", {
+        headers: { "if-none-match": res.headers.get("etag")! },
+      }),
+      { ref: "61-0" },
+    );
+    assert.equal(again.status, 304);
+    // Only ladder widths; only refs the server handed out.
+    await assert.rejects(
+      call("61-0", "?w=300"),
+      appError(400, "invalid_query"),
+    );
+    await assert.rejects(
+      call("61-0", "?w=abc"),
+      appError(400, "invalid_query"),
+    );
+    await assert.rejects(call("62-0"), appError(404, "not_found"));
+    await assert.rejects(call("61-9"), appError(404, "not_found"));
+    await assert.rejects(call("61"), appError(404, "not_found"));
+  } finally {
+    ri.setTransportForTest(undefined);
+    ri.setPageSpacingForTest(undefined);
   }
 });

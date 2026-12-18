@@ -1,5 +1,16 @@
 import { readJson, requireId } from "../parse.ts";
-import { type AuthContext, json, type RouteDef } from "../admission.ts";
+import {
+  chargeRateBudget,
+  type AuthContext,
+  json,
+  type RouteDef,
+} from "../admission.ts";
+import { imageResponse } from "./library.ts";
+import { ARTWORK_VARIANT } from "../../../../lib/contracts.ts";
+import {
+  isImageWidth,
+  releaseImage,
+} from "../../../../server/release-images.ts";
 import { AppError } from "../../../../server/http.ts";
 import {
   prowlarrConfigured,
@@ -41,6 +52,43 @@ async function searchRoute(
     releases,
     truncated,
   } satisfies ReleaseSearchResponse);
+}
+
+// GET /api/releases/image/:ref?w= : a cover or screenshot of a release, taken
+// from its PornoLab topic page by the server and resized through the artwork
+// store. The ref is opaque and only one the server handed out; the original
+// URL never reaches the browser.
+async function imageRoute(
+  ctx: AuthContext,
+  request: Request,
+  ref: string,
+): Promise<Response> {
+  const rawWidth = new URL(request.url).searchParams.get("w") ?? "400";
+  const width = /^\d+$/.test(rawWidth) ? Number(rawWidth) : Number.NaN;
+  if (!isImageWidth(width))
+    throw new AppError(400, "invalid_query", "Invalid w.");
+  const { bytes, contentType, hash, isVariant } = await releaseImage(
+    ref,
+    width,
+    () => chargeRateBudget(ctx.account.id, "artwork"),
+  );
+  const etag =
+    isVariant === true && hash !== undefined
+      ? `"${hash}-${width}${ARTWORK_VARIANT}"`
+      : undefined;
+  const response = imageResponse(
+    { bytes, contentType },
+    request,
+    etag === undefined ? 3600 : 31_536_000,
+    etag,
+  );
+  if (response.status === 304) return response;
+  response.headers.set(
+    "content-security-policy",
+    "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  );
+  response.headers.set("content-disposition", "attachment");
+  return response;
 }
 
 async function listRoute(
@@ -106,6 +154,15 @@ export const routes: RouteDef[] = [
     segments: ["releases"],
     auth: "session",
     run: async (ctx, request) => searchRoute(ctx, request),
+  },
+  {
+    // One request per tile image on a cold rail: like the catalog artwork
+    // proxy, only an upstream miss charges (the artwork lane, in the handler).
+    method: "GET",
+    segments: ["releases", "image", ":ref"],
+    auth: "session",
+    exemptFromBudget: true,
+    run: async (ctx, request, p) => imageRoute(ctx, request, p.ref!),
   },
   {
     method: "GET",

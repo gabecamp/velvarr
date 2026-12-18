@@ -731,7 +731,7 @@ function ShelfSection({
 /** How often, and how long after, the rail asks again while posters are still
  * being matched in the background. */
 const PENDING_RETRY_MS = 6000;
-const PENDING_RETRY_MAX = 3;
+const PENDING_RETRY_MAX = 6;
 
 /** The newest PornoLab releases as a rail, with a search field in its header
  * that swaps the rail for results from that indexer. Escape or Clear puts the

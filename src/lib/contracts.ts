@@ -655,13 +655,17 @@ export interface Shelf {
 /** One Prowlarr release on a rail. The poster comes down a fallback chain:
  * `match` is a TPDB/StashDB title the release was matched to (its poster and
  * detail page), and `likely` marks a looser match the tile labels as such;
- * `studio` is the recognised studio's own art when the title is not found;
- * with none of them the tile is text only. */
+ * then the release's own `images.cover`; then `studio`, the recognised
+ * studio's own art; with none of them the tile is text only. */
 export type ReleaseTile = {
   release: ReleaseView;
   match?: CatalogDetail;
   likely?: boolean;
   studio?: { name: string; imageUrl?: string; logoUrl?: string };
+  /** The release's own topic-page images, as opaque refs for
+   * /api/releases/image/<ref>: the cover (the poster when nothing matched)
+   * and screenshots. Absent when the topic has none or is not read yet. */
+  images?: { cover?: string; shots: string[] };
 };
 
 /** GET /api/discover/pornolab?q= : a search inside the PornoLab rail. */

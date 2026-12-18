@@ -293,12 +293,32 @@ acquisition worker.
   releases at a time (a load someone waits on goes before background work) inside the
   providers' own rate gates. A load awaits only the first 24 releases for at most four
   seconds; the rest, and anything the budget cut off, keep matching in the background, and the
-  rail asks again (up to three times, six seconds apart) while the answer reports tiles
+  rail asks again (up to six times, six seconds apart) while the answer reports tiles
   `pending`. Results are cached in memory per release (6 hours for a match or studio art, 30
   minutes for nothing, 2 minutes after a failed lookup). A matched title the account hides by
   tag is shown as a plain tile. A provider that fails costs only its own matches.
   `GET /api/discover/pornolab?q=` is the rail's search: the query rules of the Releases search,
   Prowlarr restricted to the PornoLab indexer, newest first, up to 50, with the same tiles.
+- **Topic images.** A tile's cover and screenshots come from the release's own public
+  topic page (`src/server/release-images.ts`); no PornoLab login or cookie is used and
+  nothing from the account is sent. Only `https://pornolab.net/forum/viewtopic.php?t=<digits>`
+  is ever fetched (host, path, scheme, port, userinfo and every other parameter are
+  checked, and the URL is rebuilt from the id, so a release's `infoUrl` is never fetched
+  as given). Pages are read in the background in rail order, two at a time and at least
+  half a second apart, with a 10 second timeout, a 2 MB cap and no redirects, cached 24
+  hours per topic (30 minutes for a topic with no images or a failed fetch) with shared
+  in-flight requests. Only the first post is parsed: the `postImg` images, the aligned
+  one (else the first) as the cover, then up to eight more with small forms
+  (`/thumb/`, `/t1/`) first; gifs, duplicates and any URL that is not plain https to a named
+  host (no IP literal, port or userinfo) are dropped. The browser receives only opaque refs
+  (`<topic>-<n>`); `GET /api/releases/image/<ref>?w=200|400|600` fetches the image
+  server-side (5 MB cap, 10 second timeout, no redirects, image content types only, no
+  SVG, a connect-time DNS check that refuses private, loopback, link-local and other
+  non-public addresses), resizes it to WebP through the artwork store, and serves it with
+  a sandboxed content policy. The route charges the artwork budget on an upstream miss,
+  and a ref is served only while the server still holds its topic. The cover sits in the
+  poster chain after a match and a likely match and before studio art; a title the account
+  hides by tag shows no images.
 - **Progress.** Listing requests asks Transmission (`torrent-get`, one call, three
   seconds at most) for the grabbed torrents' state, so the page can show queued,
   downloading with a percentage, seeding, or an error. If Transmission is slow or down

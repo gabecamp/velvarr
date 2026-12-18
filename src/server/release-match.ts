@@ -11,8 +11,10 @@
 //   2. a looser candidate (the title contains the main phrase and one signal
 //      agrees, or studio + a date within 3 days, or studio + performer, with a
 //      shared title word): a "likely" match, labelled so, never silent;
-//   3. the recognised studio's own artwork from TPDB/StashDB;
-//   4. nothing: a text tile.
+//   3. the release's own cover image from its public PornoLab topic page
+//      (release-images.ts);
+//   4. the recognised studio's own artwork from TPDB/StashDB;
+//   5. nothing: a text tile.
 // Two equally good candidates from one provider are ambiguous and give none,
 // and sequel numbers must be equal: a wrong poster is worse than no poster.
 //
@@ -32,6 +34,12 @@ import {
   type CatalogSearchPage,
   type CatalogSearchQuery,
 } from "./providers.ts";
+import {
+  imageRefs,
+  peekTopic,
+  scheduleTopicImages,
+  topicId,
+} from "./release-images.ts";
 import { transmissionConfigured } from "./transmission.ts";
 import { normalizeFacetName } from "../lib/contracts.ts";
 import type {
@@ -619,18 +627,32 @@ export async function releaseTiles(
     releases.map((r) => ({ key: r.key, title: r.title })),
     PORNOLAB_EAGER,
   );
+  // The topic pages are read in the background, in rail order, a few at a
+  // time; a tile gains its images on a later load (the rail asks again).
+  scheduleTopicImages(releases.map((r) => r.infoUrl));
+  let imagesPending = 0;
   const hidden = hiddenTitleMatcher(hiddenTags);
   const items = releases.map((release): ReleaseTile => {
     const v = verdicts.get(release.key);
-    if (!v) return { release };
-    if (v.match && !hidden(v.match))
-      return v.likely
-        ? { release, match: v.match, likely: true }
-        : { release, match: v.match };
-    // A hidden title leaves no trace of itself, studio art included.
-    return v.studio && !v.match ? { release, studio: v.studio } : { release };
+    // A title the account hides leaves no trace of itself: no poster, no
+    // studio art, no images.
+    if (v?.match && hidden(v.match)) return { release };
+    const id = topicId(release.infoUrl);
+    const topic = id ? peekTopic(id) : null;
+    if (id && topic === undefined) imagesPending++;
+    const images =
+      id && topic && (topic.cover || topic.shots.length > 0)
+        ? imageRefs(id, topic)
+        : undefined;
+    const tile: ReleaseTile = { release };
+    if (v?.match) {
+      tile.match = v.match;
+      if (v.likely) tile.likely = true;
+    } else if (!images?.cover && v?.studio) tile.studio = v.studio;
+    if (images) tile.images = images;
+    return tile;
   });
-  return { items, pending };
+  return { items, pending: pending + imagesPending };
 }
 
 /** Null when the PornoLab indexer is missing or disabled, or has nothing. A

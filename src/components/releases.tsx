@@ -448,6 +448,15 @@ function TopicFrame({
   );
 }
 
+/** A release image through the server: the browser only ever sees the
+ * opaque ref, never the PornoLab or image-host URL. */
+const releaseImg = (ref: string, w: 200 | 400 | 600) =>
+  `/api/releases/image/${ref}?w=${w}`;
+const releaseSrcSet = (ref: string) =>
+  ([200, 400, 600] as const)
+    .map((w) => `${releaseImg(ref, w)} ${w}w`)
+    .join(", ");
+
 function ReleaseTileCard({
   tile,
   request,
@@ -455,6 +464,7 @@ function ReleaseTileCard({
   note,
   grabEnabled,
   onOpen,
+  onShots,
   ask,
   check,
 }: {
@@ -464,10 +474,12 @@ function ReleaseTileCard({
   note: { ok: boolean; message: string } | null;
   grabEnabled: boolean;
   onOpen: (r: CatalogReference) => void;
+  onShots: (tile: ReleaseTile) => void;
   ask: (release: ReleaseView) => void;
   check: (request: ReleaseRequestView) => Promise<void>;
 }) {
-  const { release, match, studio, likely } = tile;
+  const { release, match, studio, likely, images } = tile;
+  const hasImages = !!images && (!!images.cover || images.shots.length > 0);
   const held = request && !RETRYABLE.includes(request.status);
   const studioArt = studio?.logoUrl ?? studio?.imageUrl;
   return (
@@ -490,6 +502,21 @@ function ReleaseTileCard({
             <span className="discovery-release-likely">Likely match</span>
           )}
         </a>
+      ) : images?.cover ? (
+        <TopicFrame
+          url={release.infoUrl}
+          className="discovery-release-art"
+          label="PornoLab cover; no catalog title found for this release"
+        >
+          <ItemImage
+            name={release.title}
+            src={releaseImg(images.cover, 400)}
+            srcSet={releaseSrcSet(images.cover)}
+            sizes="160px"
+            className="discovery-release-poster"
+          />
+          <span className="discovery-release-likely">PornoLab cover</span>
+        </TopicFrame>
       ) : studio && studioArt ? (
         <TopicFrame
           url={release.infoUrl}
@@ -515,7 +542,7 @@ function ReleaseTileCard({
         </TopicFrame>
       )}
       <div className="discovery-release-info">
-        {(match || studio) && (
+        {(match || studio || images?.cover) && (
           <span className="discovery-release-name" title={release.title}>
             {release.title}
           </span>
@@ -541,6 +568,16 @@ function ReleaseTileCard({
       <div className="discovery-release-actions">
         {request && (
           <StatusBadge status={request.status} transfer={request.transfer} />
+        )}
+        {hasImages && (
+          <button
+            type="button"
+            className="btn"
+            aria-haspopup="dialog"
+            onClick={() => onShots(tile)}
+          >
+            Screenshots
+          </button>
         )}
         {request?.status === "unknown" && (
           <button
@@ -591,6 +628,21 @@ export function ReleaseTiles({
 }) {
   const { own, pendingKey, outcome, ask, check, dialogEl } =
     useReleaseGrab("discover");
+  const [shots, setShots] = useState<ReleaseTile | null>(null);
+  const shotsDialog = useRef<HTMLDialogElement>(null);
+  const shotsTitle = useId();
+  const openShots = useCallback((tile: ReleaseTile) => {
+    setShots(tile);
+    shotsDialog.current?.showModal();
+  }, []);
+  const shotRefs = shots?.images
+    ? [
+        ...(shots.images.cover ? [shots.images.cover] : []),
+        ...shots.images.shots,
+      ]
+    : [];
+  const shotsRequest = shots ? own.get(shots.release.key) : undefined;
+  const shotsHeld = shotsRequest && !RETRYABLE.includes(shotsRequest.status);
   return (
     <>
       {items.map((tile) => {
@@ -610,11 +662,78 @@ export function ReleaseTiles({
             note={note}
             grabEnabled={grabEnabled}
             onOpen={onOpen}
+            onShots={openShots}
             ask={ask}
             check={check}
           />
         );
       })}
+      <dialog
+        ref={shotsDialog}
+        className="bulk-dialog discovery-shots-dialog"
+        aria-labelledby={shotsTitle}
+        onClose={() => setShots(null)}
+      >
+        <div className="p-5">
+          <h3 id={shotsTitle} className="font-semibold">
+            Screenshots
+          </h3>
+          <p className="mt-1 break-words text-sm text-muted">
+            {shots?.release.title}
+          </p>
+          <ul className="discovery-shots-grid">
+            {shotRefs.map((ref, i) => (
+              <li key={ref}>
+                <a
+                  href={releaseImg(ref, 600)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Open ${i === 0 && shots?.images?.cover ? "the cover" : "screenshot"} ${i + 1} larger`}
+                >
+                  <img
+                    src={releaseImg(ref, 200)}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </a>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+            {shots?.release.infoUrl && (
+              <a
+                className="btn"
+                href={shots.release.infoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                PornoLab topic
+              </a>
+            )}
+            {shots && !shotsHeld && (
+              <button
+                type="button"
+                className="btn"
+                disabled={!grabEnabled}
+                onClick={() => {
+                  shotsDialog.current?.close();
+                  ask(shots.release);
+                }}
+              >
+                Grab
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-accent"
+              onClick={() => shotsDialog.current?.close()}
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </dialog>
       {dialogEl}
     </>
   );
