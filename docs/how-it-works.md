@@ -267,35 +267,53 @@ acquisition worker.
   `filename`, `download-dir` set to the configured folder, `paused: false`). An
   add of a torrent Transmission already holds (`torrent-duplicate`) counts as grabbed.
   Whisparr is never called, so its library-title matching does not apply.
-- **The PornoLab rail.** `GET /api/discover/shelf?id=pornolab` takes the newest releases
-  of the enabled PornoLab indexer (24, newest first) and tries to match each to a catalog
-  title for its poster. `parseReleaseTitle` (`src/server/release-match.ts`) strips the
-  bracketed site, tag and date blocks, a forum id, the Russian half of a "Русское / English"
-  title and the resolution tags, leaving studio and site names, the title (and the part after
-  " - "), performers and the date. The title is searched in TPDB movies and StashDB scenes
-  (one provider after the other, three releases at a time, inside the providers' own rate
-  gates). A candidate is accepted only when its normalized title equals the parsed title
-  AND its studio, a performer, or its exact date agrees; two equally good candidates from one
-  provider are ambiguous and give none. Results are cached in memory per release (6 hours for
-  a match, 30 minutes for no match, 2 minutes after a failed lookup). A shelf load waits at
-  most four seconds for matching; the rest finishes in the background and shows on the next
-  load. A matched title the account hides by tag is shown as a plain tile. A provider that
-  fails costs only its own matches.
+- **The PornoLab rail.** `GET /api/discover/shelf?id=pornolab` shows up to 100 of the newest
+  releases of the enabled PornoLab indexer. Prowlarr answers at most 50 rows per search,
+  ignores `limit`, and does not page (`offset` returns nothing), so the list is the merge of
+  several queries on that one indexer: the empty query (the newest 50) plus a few broad terms
+  (`VR`, `1080p`, the current year, `WEB-DL`, `SiteRip`), two at a time with a 15-second limit
+  each. The merge is deduplicated by info hash (else indexer and guid), sorted newest first,
+  cached ten minutes with in-flight sharing, and one failed query only shortens it.
+  Each release then gets the best poster the catalogs can honestly offer
+  (`src/server/release-match.ts`). `parseReleaseTitle` strips the bracketed site, tag and
+  date blocks (`(20.05.2025)`, `[2025 г., ...]`), a forum id, the Russian half of a
+  "Русское / English" title, a "- Scene N" suffix and the resolution tags, leaving studio and
+  site names, the title (and the part after " - "), performers (`A & B - Title`), the date and
+  any English alternative title; a "Scene 1-4", "Collection" or "Pack" post is marked as a
+  pack. The title (and the alternative) is searched in TPDB movies, then StashDB scenes, and
+  the first match ends the search. The chain: (1) a candidate whose normalized title equals
+  the parsed title AND whose studio, a performer or exact date agrees is a match; (2) failing
+  that, a looser candidate (one title inside the other, no "part two" or other sequel word, and
+  one agreeing fact; or the studio plus a date within three days plus shared title words; or
+  the studio plus a performer plus shared words) is a "likely" match, shown with a "Likely
+  match" label; sequel numbers must be equal and packs never get one; (3) failing that, the
+  studio's own logo or poster from a TPDB/StashDB studio entity whose name is exactly the posted
+  one, cached per studio for a day; (4) a text tile. Two equally good candidates from one
+  provider are ambiguous and give none. Lookups are bounded: one process-wide gate runs three
+  releases at a time (a load someone waits on goes before background work) inside the
+  providers' own rate gates. A load awaits only the first 24 releases for at most four
+  seconds; the rest, and anything the budget cut off, keep matching in the background, and the
+  rail asks again (up to three times, six seconds apart) while the answer reports tiles
+  `pending`. Results are cached in memory per release (6 hours for a match or studio art, 30
+  minutes for nothing, 2 minutes after a failed lookup). A matched title the account hides by
+  tag is shown as a plain tile. A provider that fails costs only its own matches.
+  `GET /api/discover/pornolab?q=` is the rail's search: the query rules of the Releases search,
+  Prowlarr restricted to the PornoLab indexer, newest first, up to 50, with the same tiles.
 - **Progress.** Listing requests asks Transmission (`torrent-get`, one call, three
   seconds at most) for the grabbed torrents' state, so the page can show queued,
   downloading with a percentage, seeding, or an error. If Transmission is slow or down
   the progress is simply absent.
 
-| Status | Meaning |
-| --- | --- |
-| `pending` | Waiting for approval |
-| `approved` | Approved, send not started or held back |
-| `grabbing` | The torrent fetch or the call to Transmission is in flight |
-| `grabbed` | Transmission has the torrent |
-| `rejected` | Not produced by Transmission delivery; kept for rows made while releases went to Whisparr |
-| `failed` | Proven not sent: Prowlarr lost the release, the torrent file could not be fetched or was invalid, Transmission answered 4xx or refused it, or another request already holds it |
-| `unknown` | The call may have been processed: timeout, 5xx, bad reply, or a restart mid-call |
-| `declined`, `cancelled` | Decided by staff, or withdrawn by the requester |
+| Status                  | Meaning                                                                                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pending`               | Waiting for approval                                                                                                                                                           |
+| `approved`              | Approved, send not started or held back                                                                                                                                        |
+| `grabbing`              | The torrent fetch or the call to Transmission is in flight                                                                                                                     |
+| `grabbed`               | Transmission has the torrent                                                                                                                                                   |
+| `rejected`              | Not produced by Transmission delivery; kept for rows made while releases went to Whisparr                                                                                      |
+| `failed`                | Proven not sent: Prowlarr lost the release, the torrent file could not be fetched or was invalid, Transmission answered 4xx or refused it, or another request already holds it |
+| `unknown`               | The call may have been processed: timeout, 5xx, bad reply, or a restart mid-call                                                                                               |
+| `declined`, `cancelled` | Decided by staff, or withdrawn by the requester                                                                                                                                |
 
 An `unknown` or crash-orphaned `grabbing` row holds its release, so it is never
 sent blindly twice. **Check status** asks Transmission about the stored info hash:

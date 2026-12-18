@@ -641,6 +641,9 @@ export interface Shelf {
     | ReleaseTile[];
   /** Releases shelf only: whether Grab is available (Transmission set up). */
   grabEnabled?: boolean;
+  /** Releases shelf only: tiles whose poster lookup has not finished. The
+   * rail asks again shortly while this is above zero. */
+  pending?: number;
   /** Per-source partial-failure evidence; items may coexist with it. */
   errors?: SourceError[];
   /** Pics of the next entries past `items` (≤4) for the rail's See More
@@ -649,10 +652,26 @@ export interface Shelf {
   error?: ShelfError;
 }
 
-/** One Prowlarr release on a rail. `match` is a TPDB/StashDB title the
- * release was confidently matched to (its poster and detail page); absent
- * when nothing matched, and then the tile is text only. */
-export type ReleaseTile = { release: ReleaseView; match?: CatalogDetail };
+/** One Prowlarr release on a rail. The poster comes down a fallback chain:
+ * `match` is a TPDB/StashDB title the release was matched to (its poster and
+ * detail page), and `likely` marks a looser match the tile labels as such;
+ * `studio` is the recognised studio's own art when the title is not found;
+ * with none of them the tile is text only. */
+export type ReleaseTile = {
+  release: ReleaseView;
+  match?: CatalogDetail;
+  likely?: boolean;
+  studio?: { name: string; imageUrl?: string; logoUrl?: string };
+};
+
+/** GET /api/discover/pornolab?q= : a search inside the PornoLab rail. */
+export type PornolabSearchResponse = {
+  query: string;
+  items: ReleaseTile[];
+  grabEnabled: boolean;
+  pending: number;
+  truncated: boolean;
+};
 
 export type ShelfItems =
   | CatalogDetail[]

@@ -1402,7 +1402,10 @@ test("Discover: the newest PornoLab releases come from that one indexer, newest 
     row(2, { publishDate: "2026-12-03T00:00:00Z", seeders: 0 }),
     row(3, { publishDate: "2026-12-02T00:00:00Z", seeders: 5 }),
   ];
+  // One query here; the broad-term merge is covered in release-shelf.test.ts.
+  prowlarr.setPornolabTermsForTest([""]);
   const { releases } = await prowlarr.latestPornolab(config());
+  prowlarr.setPornolabTermsForTest(undefined);
   assert.ok(lastSearchUrl.includes("indexerIds=41"));
   assert.ok(lastSearchUrl.includes("query=&"));
   assert.deepEqual(

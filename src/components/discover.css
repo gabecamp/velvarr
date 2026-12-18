@@ -638,6 +638,7 @@
 /* One frame for both shapes, so a matched and an unmatched tile line up. */
 .discovery-release-art,
 .discovery-release-plain {
+  position: relative;
   display: block;
   width: 100%;
   aspect-ratio: 2 / 3;
@@ -650,6 +651,35 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+/* The studio's own mark, centred whole on the raised frame. */
+.discovery-release-studio {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.75rem;
+}
+.discovery-release-studio-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+/* A small label over the foot of the frame: "Likely match", or the studio. */
+.discovery-release-likely {
+  position: absolute;
+  left: 0.375rem;
+  bottom: 0.375rem;
+  max-width: calc(100% - 0.75rem);
+  padding: 0.125rem 0.4rem;
+  overflow: hidden;
+  border: 1px solid var(--color-edge);
+  border-radius: 6px;
+  background: var(--color-raised);
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .discovery-release-plain {
   display: flex;
@@ -701,4 +731,33 @@
   .discovery-tile-release {
     width: 122px;
   }
+}
+
+/* The PornoLab search field in the rail header. */
+.discovery-release-search {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex: 1 1 14rem;
+  max-width: 24rem;
+}
+.discovery-release-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--color-edge);
+  border-radius: 10px;
+  background: var(--color-raised);
+  color: inherit;
+  font: inherit;
+}
+.discovery-release-search .btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+.discovery-release-status {
+  padding: 0.75rem 0.25rem;
+  color: var(--color-muted);
+  font-size: 0.875rem;
 }

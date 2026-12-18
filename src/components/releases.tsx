@@ -437,8 +437,9 @@ function ReleaseTileCard({
   ask: (release: ReleaseView) => void;
   check: (request: ReleaseRequestView) => Promise<void>;
 }) {
-  const { release, match } = tile;
+  const { release, match, studio, likely } = tile;
   const held = request && !RETRYABLE.includes(request.status);
+  const studioArt = studio?.logoUrl ?? studio?.imageUrl;
   return (
     <div className="discovery-tile discovery-tile-release">
       {match ? (
@@ -446,7 +447,7 @@ function ReleaseTileCard({
           href={detailHref(match.reference)}
           className="discovery-release-art media-card"
           onClick={spaClick(() => onOpen(match.reference))}
-          aria-label={`${match.title}; open catalog details`}
+          aria-label={`${match.title}; ${likely ? "likely match, " : ""}open catalog details`}
         >
           <ItemImage
             name={match.title}
@@ -455,14 +456,32 @@ function ReleaseTileCard({
             sizes="160px"
             className="discovery-release-poster"
           />
+          {likely && (
+            <span className="discovery-release-likely">Likely match</span>
+          )}
         </a>
+      ) : studio && studioArt ? (
+        <div
+          className="discovery-release-art discovery-release-studio"
+          role="img"
+          aria-label={`${studio.name} artwork; no catalog title found for this release`}
+        >
+          <ItemImage
+            name={studio.name}
+            src={imgSrc(studioArt)}
+            srcSet={artSrcSet(studioArt)}
+            sizes="160px"
+            className="discovery-release-studio-img"
+          />
+          <span className="discovery-release-likely">{studio.name}</span>
+        </div>
       ) : (
         <div className="discovery-release-plain">
           <span className="discovery-release-plain-title">{release.title}</span>
         </div>
       )}
       <div className="discovery-release-info">
-        {match && (
+        {(match || studio) && (
           <span className="discovery-release-name" title={release.title}>
             {release.title}
           </span>

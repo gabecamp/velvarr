@@ -8,6 +8,7 @@ import type {
   ContentPreferences,
   DiscoverShelfId,
   FacetItem,
+  PornolabSearchResponse,
   Shelf,
   ShelfError,
   ShelfItems,
@@ -27,11 +28,17 @@ import {
   cachedFollowed,
 } from "../../../../server/discovery.ts";
 import { AppError, shelfError, sourceError } from "../../../../server/http.ts";
-import { prowlarrConfigured } from "../../../../server/prowlarr.ts";
+import {
+  prowlarrConfigured,
+  searchPornolab,
+  validQuery,
+} from "../../../../server/prowlarr.ts";
 import {
   PORNOLAB_SHELF_BASE,
   pornolabShelf,
+  releaseTiles,
 } from "../../../../server/release-match.ts";
+import { transmissionConfigured } from "../../../../server/transmission.ts";
 import { listRecentlyAddedItems } from "../../../../server/jellyfin.ts";
 import { groupMergedLibraryItems } from "../../../../server/movie-merge.ts";
 import {
@@ -911,7 +918,33 @@ export async function discoverShelf(
 import { listRequestItems } from "./requests.ts";
 import type { RouteDef } from "../admission.ts";
 
+// GET /api/discover/pornolab?q= : a search inside the PornoLab rail. Prowlarr
+// is asked for that one indexer only; the tiles get the same poster chain as
+// the rail, and the account's hidden tags apply.
+export async function pornolabSearch(
+  request: Request,
+  ctx: AuthContext,
+): Promise<Response> {
+  const q = validQuery(new URL(request.url).searchParams.get("q"));
+  const { releases, truncated } = await searchPornolab(ctx.config, q);
+  const { hiddenTags } = getContentPreferences(ctx.account.id);
+  const { items, pending } = await releaseTiles(releases, hiddenTags);
+  return json({
+    query: q,
+    items,
+    grabEnabled: transmissionConfigured(ctx.config),
+    pending,
+    truncated,
+  } satisfies PornolabSearchResponse);
+}
+
 export const routes: RouteDef[] = [
+  {
+    method: "GET",
+    segments: ["discover", "pornolab"],
+    auth: "session",
+    run: async (ctx, request) => pornolabSearch(request, ctx),
+  },
   {
     method: "GET",
     segments: ["discover"],

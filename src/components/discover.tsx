@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -22,12 +23,14 @@ import type {
   LibraryItem,
   ReleaseTile,
   MediaReference,
+  PornolabSearchResponse,
   RequestListItem,
   Shelf,
   ShelfMorePreview,
   SourceError,
 } from "../lib/contracts";
 import { artSrcSet, imgSrc } from "../lib/contracts";
+import { RELEASE_QUERY_MIN } from "../lib/releases";
 import {
   CardStatusBadge,
   type CardStatusKind,
@@ -630,9 +633,6 @@ function ShelfSection({
   const facetItems = shelf.items?.filter(
     (it): it is FacetItem => "facet" in it,
   );
-  const releaseItems = shelf.items?.filter(
-    (it): it is ReleaseTile => "release" in it,
-  );
 
   const railLabel = `${shelf.title} rail`;
   /* Only rail bodies get Previous/Next; panel bodies (errors/empty) none. */
@@ -677,15 +677,6 @@ function ShelfSection({
     if (shelf.kind === "facets") {
       for (const it of facetItems ?? [])
         tiles.push(<FacetTile key={`${it.provider}:${it.id}`} item={it} />);
-    } else if (shelf.kind === "releases") {
-      tiles.push(
-        <ReleaseTiles
-          key={shelf.id}
-          items={releaseItems ?? []}
-          grabEnabled={shelf.grabEnabled === true}
-          onOpen={onOpen}
-        />,
-      );
     } else if (requestItems && requestItems.length > 0) {
       for (const r of requestItems)
         tiles.push(<RequestTile key={r.id} item={r} onOpen={onOpen} />);
@@ -729,6 +720,187 @@ function ShelfSection({
       />
       {!shelf.error && (shelf.errors?.length ?? 0) > 0 && (
         <SourceErrorNotes errors={shelf.errors!} onRetry={onRetry} />
+      )}
+      {body}
+    </section>
+  );
+}
+
+/* ---------- The PornoLab rail: releases with a search of their own ---------- */
+
+/** How often, and how long after, the rail asks again while posters are still
+ * being matched in the background. */
+const PENDING_RETRY_MS = 6000;
+const PENDING_RETRY_MAX = 3;
+
+/** The newest PornoLab releases as a rail, with a search field in its header
+ * that swaps the rail for results from that indexer. Escape or Clear puts the
+ * rail back. */
+function PornolabSection({
+  shelf,
+  busy,
+  onRetry,
+  onOpen,
+}: {
+  shelf: Shelf;
+  busy: boolean;
+  onRetry: () => void;
+  onOpen: (r: CatalogReference) => void;
+}) {
+  const [text, setText] = useState("");
+  const [q, setQ] = useState("");
+  const inputId = useId();
+  const searching = q !== "";
+  const search = useApiGet<PornolabSearchResponse>(
+    searching ? `/api/discover/pornolab?q=${encodeURIComponent(q)}` : null,
+    [q],
+    { fresh: true },
+  );
+  const result = searching && search.data?.query === q ? search.data : null;
+
+  // Typing searches after a pause; Enter does not wait.
+  useEffect(() => {
+    const t = text.trim();
+    if (t === q || (t.length < RELEASE_QUERY_MIN && q === "")) return;
+    const id = setTimeout(
+      () => setQ(t.length >= RELEASE_QUERY_MIN ? t : ""),
+      400,
+    );
+    return () => clearTimeout(id);
+  }, [text, q]);
+
+  const clear = () => {
+    setText("");
+    setQ("");
+  };
+
+  const items = (
+    searching ? (result?.items ?? []) : (shelf.items ?? [])
+  ).filter((it): it is ReleaseTile => "release" in it);
+  const grabEnabled = searching
+    ? result?.grabEnabled === true
+    : shelf.grabEnabled === true;
+  const pending = searching ? (result?.pending ?? 0) : (shelf.pending ?? 0);
+  const reload = searching ? search.reload : onRetry;
+  const settled = searching ? result : shelf;
+
+  // Posters still being matched fill in on their own: ask again a few times.
+  const tries = useRef(0);
+  useEffect(() => {
+    tries.current = 0;
+  }, [q]);
+  useEffect(() => {
+    if (pending === 0 || tries.current >= PENDING_RETRY_MAX) return;
+    const id = setTimeout(() => {
+      tries.current += 1;
+      reload();
+    }, PENDING_RETRY_MS);
+    return () => clearTimeout(id);
+  }, [pending, settled, reload]);
+
+  const railLabel = "PornoLab rail";
+  const hasRail = items.length > 0;
+  const rail = useRailNav(railLabel, hasRail);
+  useEffect(() => {
+    rail.ref.current?.scrollTo?.({ left: 0 });
+  }, [q, rail.ref]);
+
+  const tooShort =
+    text.trim().length > 0 && text.trim().length < RELEASE_QUERY_MIN;
+  let body: ReactNode;
+  if (searching && search.error && !result) {
+    body = (
+      <ErrorPanel
+        title="PornoLab search unavailable"
+        message={search.error}
+        onRetry={search.reload}
+      />
+    );
+  } else if (searching && !result) {
+    body = (
+      <p className="discovery-release-status" role="status">
+        Searching PornoLab…
+      </p>
+    );
+  } else if (items.length === 0) {
+    body = (
+      <p className="discovery-release-status" role="status">
+        {searching
+          ? `No PornoLab releases for \u201c${q}\u201d.`
+          : "Nothing here yet."}
+      </p>
+    );
+  } else {
+    body = (
+      <div
+        ref={rail.ref}
+        className="discovery-rail"
+        aria-label={railLabel}
+        tabIndex={0}
+        onScroll={rail.onScroll}
+      >
+        <ReleaseTiles items={items} grabEnabled={grabEnabled} onOpen={onOpen} />
+      </div>
+    );
+  }
+
+  return (
+    <section
+      className="discovery-shelf"
+      aria-busy={busy || (searching && search.loading) || undefined}
+    >
+      <div className="discovery-shelf-head">
+        <h3 className="discovery-shelf-title">{shelf.title}</h3>
+        <form
+          className="discovery-release-search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const t = text.trim();
+            setQ(t.length >= RELEASE_QUERY_MIN ? t : "");
+          }}
+        >
+          <label htmlFor={inputId} className="sr-only">
+            Search PornoLab releases
+          </label>
+          <input
+            id={inputId}
+            type="search"
+            value={text}
+            maxLength={200}
+            placeholder="Search PornoLab"
+            autoComplete="off"
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && text !== "") {
+                e.preventDefault();
+                clear();
+              }
+            }}
+          />
+          {text !== "" && (
+            <button
+              type="button"
+              className="btn"
+              aria-label="Clear PornoLab search"
+              onClick={clear}
+            >
+              <Icon name="close" />
+            </button>
+          )}
+        </form>
+        {hasRail && rail.nav}
+      </div>
+      {tooShort && (
+        <p className="discovery-release-status" role="note">
+          Type at least {RELEASE_QUERY_MIN} characters to search.
+        </p>
+      )}
+      {searching && result?.truncated && (
+        <p className="discovery-release-status" role="note">
+          Showing the newest {items.length} results. Narrow the search to see
+          others.
+        </p>
       )}
       {body}
     </section>
@@ -798,6 +970,16 @@ function LazyShelf({
   if (data && data.shelf === null) return null;
 
   if (data?.shelf) {
+    if (data.shelf.kind === "releases" && !data.shelf.error) {
+      return (
+        <PornolabSection
+          shelf={data.shelf}
+          busy={revalidating}
+          onRetry={reload}
+          onOpen={onOpen}
+        />
+      );
+    }
     return (
       <ShelfSection
         shelf={data.shelf}

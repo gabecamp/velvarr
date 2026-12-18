@@ -218,6 +218,8 @@ const cache = new Map<string, { at: number; release: ProwlarrRelease }>();
 
 export function resetReleaseCache(): void {
   cache.clear();
+  merged.clear();
+  mergeInflight.clear();
 }
 
 function remember(list: ProwlarrRelease[]): void {
@@ -259,6 +261,7 @@ async function fetchReleases(
   config: IntegrationConfig,
   query: string,
   only?: { indexerId: number },
+  timeoutMs = searchTimeoutMs,
 ): Promise<{ releases: ProwlarrRelease[]; truncated: boolean }> {
   const p = requireProwlarr(config);
   const scope = only ? `&indexerIds=${only.indexerId}` : "";
@@ -268,7 +271,7 @@ async function fetchReleases(
     p.apiKey,
     {
       service: "prowlarr",
-      timeoutMs: searchTimeoutMs,
+      timeoutMs,
       sizeLimit: SEARCH_BYTES,
     },
   );
@@ -317,11 +320,10 @@ export async function searchReleases(
   };
 }
 
-/** Newest PornoLab releases for Discover: an empty query on that one indexer.
- * The indexer is found by name in Prowlarr, so no id is configured. */
-export async function latestPornolab(
+/** The enabled PornoLab indexer's id, found by name so none is configured. */
+async function pornolabIndexerId(
   config: IntegrationConfig,
-): Promise<{ releases: ReleaseView[]; truncated: boolean }> {
+): Promise<number | null> {
   const p = requireProwlarr(config);
   const list = await requestJson<unknown>(p.url, "/api/v1/indexer", p.apiKey, {
     service: "prowlarr",
@@ -337,8 +339,122 @@ export async function latestPornolab(
           /pornolab/i.test(String(i.name ?? "")),
       )
     : undefined;
-  if (!hit) return { releases: [], truncated: false };
-  const found = await fetchReleases(config, "", { indexerId: hit.id });
+  return hit ? (hit.id as number) : null;
+}
+
+/** Releases the PornoLab rail shows at most. */
+export const PORNOLAB_RAIL_MAX = 100;
+const MERGE_TTL_MS = 10 * 60_000;
+const MERGE_QUERY_TIMEOUT_MS = 15_000;
+const MERGE_CONCURRENCY = 2;
+/** The newest-50 empty query plus broad terms every PornoLab post carries a
+ * few of. ponytail: Prowlarr answers at most 50 rows per query and does not
+ * page (offset returns nothing), so a longer rail can only come from merging
+ * different queries. Add terms here if the merged list stays short. */
+function mergeTerms(): string[] {
+  return (
+    termsOverride ?? [
+      "",
+      "VR",
+      "1080p",
+      String(new Date().getFullYear()),
+      "WEB-DL",
+      "SiteRip",
+    ]
+  );
+}
+let termsOverride: string[] | undefined;
+/** Test seam: the broad terms the rail merges; undefined restores them. */
+export function setPornolabTermsForTest(terms: string[] | undefined): void {
+  termsOverride = terms;
+  merged.clear();
+  mergeInflight.clear();
+}
+const merged = new Map<string, { at: number; releases: ProwlarrRelease[] }>();
+const mergeInflight = new Map<string, Promise<ProwlarrRelease[]>>();
+
+async function mergedPornolab(
+  config: IntegrationConfig,
+  indexerId: number,
+): Promise<ProwlarrRelease[]> {
+  const p = requireProwlarr(config);
+  const id = `${p.url}#${indexerId}`;
+  const hit = merged.get(id);
+  if (hit && Date.now() - hit.at < MERGE_TTL_MS) {
+    remember(hit.releases);
+    return hit.releases;
+  }
+  let job = mergeInflight.get(id);
+  if (!job) {
+    job = (async () => {
+      const terms = mergeTerms();
+      const lists: ProwlarrRelease[][] = [];
+      let failure: unknown;
+      let next = 0;
+      const worker = async () => {
+        while (next < terms.length) {
+          const term = terms[next++]!;
+          try {
+            lists.push(
+              (
+                await fetchReleases(
+                  config,
+                  term,
+                  { indexerId },
+                  Math.min(searchTimeoutMs, MERGE_QUERY_TIMEOUT_MS),
+                )
+              ).releases,
+            );
+          } catch (e) {
+            failure ??= e;
+          }
+        }
+      };
+      await Promise.all(
+        Array.from(
+          { length: Math.min(MERGE_CONCURRENCY, terms.length) },
+          worker,
+        ),
+      );
+      // One failed query only shortens the rail; all of them failing is an
+      // outage the shelf names.
+      if (lists.length === 0 && failure) throw failure;
+      const all = dedupeReleases(lists.flat())
+        .sort(byNewest)
+        .slice(0, PORNOLAB_RAIL_MAX);
+      remember(all);
+      merged.set(id, { at: Date.now(), releases: all });
+      return all;
+    })().finally(() => mergeInflight.delete(id));
+    mergeInflight.set(id, job);
+  }
+  return job;
+}
+
+/** Newest PornoLab releases for Discover: the empty query plus a few broad
+ * terms on that one indexer, merged and deduped, newest first, cached ten
+ * minutes. */
+export async function latestPornolab(
+  config: IntegrationConfig,
+): Promise<{ releases: ReleaseView[]; truncated: boolean }> {
+  const indexerId = await pornolabIndexerId(config);
+  if (indexerId === null) return { releases: [], truncated: false };
+  const list = await mergedPornolab(config, indexerId);
+  return {
+    releases: list.map(releaseView),
+    truncated: list.length >= PORNOLAB_RAIL_MAX,
+  };
+}
+
+/** A search restricted to the PornoLab indexer, newest first. */
+export async function searchPornolab(
+  config: IntegrationConfig,
+  query: string,
+): Promise<{ releases: ReleaseView[]; truncated: boolean }> {
+  const q = validQuery(query);
+  const indexerId = await pornolabIndexerId(config);
+  if (indexerId === null) return { releases: [], truncated: false };
+  const found = await fetchReleases(config, q, { indexerId });
   return {
     releases: found.releases.map(releaseView),
     truncated: found.truncated,
