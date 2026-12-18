@@ -3,11 +3,16 @@
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import {
   api,
+  detailHref,
   ErrorPanel,
+  ItemImage,
   messageOf,
+  spaClick,
   useApiGet,
   useSession,
 } from "./shared.tsx";
+import { artSrcSet, imgSrc } from "../lib/contracts.ts";
+import type { CatalogReference, ReleaseTile } from "../lib/contracts.ts";
 import type {
   ReleaseRequestList,
   ReleaseRequestStatus,
@@ -113,29 +118,15 @@ function latestByKey(
   return map;
 }
 
-/* ---------- Releases section (Search) ---------- */
-
-export function ReleasesSection({
-  query = "",
-  latest = false,
-}: {
-  query?: string;
-  /** Discover: the newest PornoLab releases instead of a search. */
-  latest?: boolean;
-}) {
+/** Everything a surface needs to grab releases: the signed-in account's
+ * requests by release key, the one confirm dialog, and the submit and
+ * check-status calls. One hook per surface, so a rail of tiles shares one
+ * dialog and one requests fetch. */
+export function useReleaseGrab(dep: unknown) {
   const { account } = useSession();
-  const search = useApiGet<ReleaseSearchResponse>(
-    latest
-      ? "/api/releases?latest=pornolab"
-      : `/api/releases?q=${encodeURIComponent(query)}`,
-    [query, latest],
-    { fresh: true },
-  );
-  const mine = useApiGet<ReleaseRequestList>(
-    "/api/releases/requests",
-    [query],
-    { fresh: true },
-  );
+  const mine = useApiGet<ReleaseRequestList>("/api/releases/requests", [dep], {
+    fresh: true,
+  });
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [target, setTarget] = useState<ReleaseView | null>(null);
   const [outcome, setOutcome] = useState<{
@@ -144,7 +135,6 @@ export function ReleasesSection({
     message: string;
   } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const headingId = useId();
   const dialogTitleId = useId();
   const own = useMemo(
     () =>
@@ -218,6 +208,64 @@ export function ReleasesSection({
     [mine],
   );
 
+  const ask = useCallback((release: ReleaseView) => {
+    setTarget(release);
+    dialog.current?.showModal();
+  }, []);
+  const dialogEl = (
+    <dialog
+      ref={dialog}
+      className="bulk-dialog"
+      aria-labelledby={dialogTitleId}
+    >
+      <div className="p-5">
+        <h3 id={dialogTitleId} className="font-semibold">
+          Grab this release?
+        </h3>
+        <p className="mt-2 break-words text-sm">{target?.title}</p>
+        <p className="mt-2 text-sm text-muted">
+          {target ? `${target.indexer} · ${formatSize(target.size)}. ` : ""}
+          {instant
+            ? "It is downloaded with Transmission into the library folder now."
+            : "A moderator has to approve it before it is downloaded."}
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => dialog.current?.close()}
+          >
+            Not now
+          </button>
+          <button
+            type="button"
+            className="btn btn-accent"
+            onClick={() => {
+              dialog.current?.close();
+              if (target) void submit(target);
+            }}
+          >
+            {instant ? "Grab release" : "Request release"}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+  return { own, pendingKey, outcome, ask, check, dialogEl };
+}
+
+/* ---------- Releases section (Search) ---------- */
+
+export function ReleasesSection({ query }: { query: string }) {
+  const search = useApiGet<ReleaseSearchResponse>(
+    `/api/releases?q=${encodeURIComponent(query)}`,
+    [query],
+    { fresh: true },
+  );
+  const { own, pendingKey, outcome, ask, check, dialogEl } =
+    useReleaseGrab(query);
+  const headingId = useId();
+
   // Without Prowlarr the section does not exist.
   if (search.data && !search.data.configured) return null;
 
@@ -228,7 +276,7 @@ export function ReleasesSection({
     >
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 id={headingId} className="text-lg font-semibold tracking-tight">
-          {latest ? "Latest on PornoLab" : "Releases"}
+          Releases
         </h3>
         {search.data && (
           <span className="chip">
@@ -254,9 +302,7 @@ export function ReleasesSection({
           </div>
         ) : search.data.releases.length === 0 ? (
           <div className="panel p-4 text-sm text-muted">
-            {latest
-              ? "No PornoLab releases right now. Check that the PornoLab indexer is enabled in Prowlarr."
-              : `No releases found for “${search.data.query}”.`}
+            No releases found for “{search.data.query}”.
           </div>
         ) : (
           <>
@@ -334,10 +380,7 @@ export function ReleasesSection({
                             className="btn"
                             disabled={busy || !search.data!.grabEnabled}
                             aria-busy={busy || undefined}
-                            onClick={() => {
-                              setTarget(release);
-                              dialog.current?.showModal();
-                            }}
+                            onClick={() => ask(release)}
                           >
                             {busy ? "Sending…" : "Grab"}
                           </button>
@@ -368,44 +411,149 @@ export function ReleasesSection({
           </>
         )}
       </div>
-      <dialog
-        ref={dialog}
-        className="bulk-dialog"
-        aria-labelledby={dialogTitleId}
-      >
-        <div className="p-5">
-          <h3 id={dialogTitleId} className="font-semibold">
-            Grab this release?
-          </h3>
-          <p className="mt-2 break-words text-sm">{target?.title}</p>
-          <p className="mt-2 text-sm text-muted">
-            {target ? `${target.indexer} · ${formatSize(target.size)}. ` : ""}
-            {instant
-              ? "It is downloaded with Transmission into the library folder now."
-              : "A moderator has to approve it before it is downloaded."}
-          </p>
-          <div className="mt-4 flex justify-end gap-2">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => dialog.current?.close()}
-            >
-              Not now
-            </button>
-            <button
-              type="button"
-              className="btn btn-accent"
-              onClick={() => {
-                dialog.current?.close();
-                if (target) void submit(target);
-              }}
-            >
-              {instant ? "Grab release" : "Request release"}
-            </button>
-          </div>
-        </div>
-      </dialog>
+      {dialogEl}
     </section>
+  );
+}
+
+/* ---------- Releases rail (Discover) ---------- */
+
+function ReleaseTileCard({
+  tile,
+  request,
+  busy,
+  note,
+  grabEnabled,
+  onOpen,
+  ask,
+  check,
+}: {
+  tile: ReleaseTile;
+  request: ReleaseRequestView | undefined;
+  busy: boolean;
+  note: { ok: boolean; message: string } | null;
+  grabEnabled: boolean;
+  onOpen: (r: CatalogReference) => void;
+  ask: (release: ReleaseView) => void;
+  check: (request: ReleaseRequestView) => Promise<void>;
+}) {
+  const { release, match } = tile;
+  const held = request && !RETRYABLE.includes(request.status);
+  return (
+    <div className="discovery-tile discovery-tile-release">
+      {match ? (
+        <a
+          href={detailHref(match.reference)}
+          className="discovery-release-art media-card"
+          onClick={spaClick(() => onOpen(match.reference))}
+          aria-label={`${match.title}; open catalog details`}
+        >
+          <ItemImage
+            name={match.title}
+            src={imgSrc(match.imageUrl)}
+            srcSet={artSrcSet(match.imageUrl)}
+            sizes="160px"
+            className="discovery-release-poster"
+          />
+        </a>
+      ) : (
+        <div className="discovery-release-plain">
+          <span className="discovery-release-plain-title">{release.title}</span>
+        </div>
+      )}
+      <div className="discovery-release-info">
+        {match && (
+          <span className="discovery-release-name" title={release.title}>
+            {release.title}
+          </span>
+        )}
+        <span className="discovery-release-meta">
+          {formatSize(release.size)}
+          {release.seeders !== null &&
+            ` · ${NUM_FMT.format(release.seeders)} seeders`}
+          {release.publishDate &&
+            ` · ${DATE_FMT.format(new Date(release.publishDate))}`}
+        </span>
+      </div>
+      <div className="discovery-release-actions">
+        {request && (
+          <StatusBadge status={request.status} transfer={request.transfer} />
+        )}
+        {request?.status === "unknown" && (
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => void check(request)}
+          >
+            Check status
+          </button>
+        )}
+        {!held && (
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || !grabEnabled}
+            aria-busy={busy || undefined}
+            onClick={() => ask(release)}
+          >
+            {busy ? "Sending…" : "Grab"}
+          </button>
+        )}
+      </div>
+      {note && (
+        <p
+          className={
+            "discovery-release-note " + (note.ok ? "text-muted" : "bulk-error")
+          }
+          role={note.ok ? "status" : "alert"}
+        >
+          {note.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The tiles of the PornoLab rail, to sit inside the rail element. One
+ * requests fetch and one confirm dialog serve every tile. */
+export function ReleaseTiles({
+  items,
+  grabEnabled,
+  onOpen,
+}: {
+  items: ReleaseTile[];
+  grabEnabled: boolean;
+  onOpen: (r: CatalogReference) => void;
+}) {
+  const { own, pendingKey, outcome, ask, check, dialogEl } =
+    useReleaseGrab("discover");
+  return (
+    <>
+      {items.map((tile) => {
+        const request = own.get(tile.release.key);
+        const note =
+          outcome?.key === tile.release.key
+            ? outcome
+            : request?.detail && request.status !== "grabbed"
+              ? { ok: false, message: request.detail }
+              : null;
+        return (
+          <ReleaseTileCard
+            key={tile.release.key}
+            tile={tile}
+            request={request}
+            busy={pendingKey === tile.release.key}
+            note={note}
+            grabEnabled={grabEnabled}
+            onOpen={onOpen}
+            ask={ask}
+            check={check}
+          />
+        );
+      })}
+      {dialogEl}
+    </>
   );
 }
 

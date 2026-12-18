@@ -267,6 +267,20 @@ acquisition worker.
   `filename`, `download-dir` set to the configured folder, `paused: false`). An
   add of a torrent Transmission already holds (`torrent-duplicate`) counts as grabbed.
   Whisparr is never called, so its library-title matching does not apply.
+- **The PornoLab rail.** `GET /api/discover/shelf?id=pornolab` takes the newest releases
+  of the enabled PornoLab indexer (24, newest first) and tries to match each to a catalog
+  title for its poster. `parseReleaseTitle` (`src/server/release-match.ts`) strips the
+  bracketed site, tag and date blocks, a forum id, the Russian half of a "Русское / English"
+  title and the resolution tags, leaving studio and site names, the title (and the part after
+  " - "), performers and the date. The title is searched in TPDB movies and StashDB scenes
+  (one provider after the other, three releases at a time, inside the providers' own rate
+  gates). A candidate is accepted only when its normalized title equals the parsed title
+  AND its studio, a performer, or its exact date agrees; two equally good candidates from one
+  provider are ambiguous and give none. Results are cached in memory per release (6 hours for
+  a match, 30 minutes for no match, 2 minutes after a failed lookup). A shelf load waits at
+  most four seconds for matching; the rest finishes in the background and shows on the next
+  load. A matched title the account hides by tag is shown as a plain tile. A provider that
+  fails costs only its own matches.
 - **Progress.** Listing requests asks Transmission (`torrent-get`, one call, three
   seconds at most) for the grabbed torrents' state, so the page can show queued,
   downloading with a percentage, seeding, or an error. If Transmission is slow or down

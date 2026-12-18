@@ -2,6 +2,8 @@
 // Mostly plain records; the few functions here are choke points that must give
 // the same answer on both sides (deliverability).
 
+import type { ReleaseView } from "./releases.ts";
+
 export type Role = "admin" | "moderator" | "requester";
 
 export type CatalogProvider = "tpdb" | "stashdb";
@@ -403,6 +405,7 @@ export const DISCOVER_SHELVES = [
   { id: "studios", title: "Studios" },
   { id: "genres", title: "Genres" },
   { id: "followed-titles", title: "From performers you follow" },
+  { id: "pornolab", title: "PornoLab" },
 ] as const;
 
 export type DiscoverShelfId = (typeof DISCOVER_SHELVES)[number]["id"];
@@ -625,12 +628,19 @@ export type ShelfMorePreview = {
 export interface Shelf {
   id: string;
   title: string;
-  source: "tpdb" | "stashdb" | "jellyfin" | "velvarr";
+  source: "tpdb" | "stashdb" | "jellyfin" | "velvarr" | "prowlarr";
   /** Honest one-line provenance, e.g. trending is a StashDB-only signal. */
   description?: string;
   browse?: { view: string; params: Record<string, string> };
-  kind: "catalog" | "library" | "requests" | "facets";
-  items?: CatalogDetail[] | LibraryItem[] | RequestListItem[] | FacetItem[];
+  kind: "catalog" | "library" | "requests" | "facets" | "releases";
+  items?:
+    | CatalogDetail[]
+    | LibraryItem[]
+    | RequestListItem[]
+    | FacetItem[]
+    | ReleaseTile[];
+  /** Releases shelf only: whether Grab is available (Transmission set up). */
+  grabEnabled?: boolean;
   /** Per-source partial-failure evidence; items may coexist with it. */
   errors?: SourceError[];
   /** Pics of the next entries past `items` (≤4) for the rail's See More
@@ -639,8 +649,17 @@ export interface Shelf {
   error?: ShelfError;
 }
 
+/** One Prowlarr release on a rail. `match` is a TPDB/StashDB title the
+ * release was confidently matched to (its poster and detail page); absent
+ * when nothing matched, and then the tile is text only. */
+export type ReleaseTile = { release: ReleaseView; match?: CatalogDetail };
+
 export type ShelfItems =
-  CatalogDetail[] | LibraryItem[] | RequestListItem[] | FacetItem[];
+  | CatalogDetail[]
+  | LibraryItem[]
+  | RequestListItem[]
+  | FacetItem[]
+  | ReleaseTile[];
 
 /** GET /api/browse/tags: both providers searched at once; judged suggestions
  * are folded into `tags` server-side, so there is no separate suggestions

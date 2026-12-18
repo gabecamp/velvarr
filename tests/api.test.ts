@@ -15740,6 +15740,7 @@ const DEFAULT_ORDER = [
   "studios",
   "genres",
   "followed-titles",
+  "pornolab",
 ];
 
 test("content preferences are session-only, self-owned, and atomic on malformed input", async () => {
@@ -15903,6 +15904,7 @@ test("discover honors a personal shelf order; contents, errors, and other accoun
       "studios",
       "trending",
       "new-releases",
+      "pornolab",
     ];
     const saved = await call("PATCH", "/api/me/preferences", {
       cookie: member,
@@ -15919,7 +15921,7 @@ test("discover honors a personal shelf order; contents, errors, and other accoun
     const shelves = await shelvesOf(page, member);
     assert.deepEqual(
       shelves.map((shelf) => shelf.id),
-      custom.filter((id) => id !== "followed-titles"),
+      custom.filter((id) => id !== "followed-titles" && id !== "pornolab"),
     );
 
     // Reordering never rewrites contents: the mixed rail stays velvarr-
@@ -15970,7 +15972,7 @@ test("discover honors a personal shelf order; contents, errors, and other accoun
       const withRail = await call("GET", "/api/discover", { cookie: member });
       assert.deepEqual(
         (await shelvesOf(withRail, member)).map((shelf) => shelf.id),
-        custom,
+        custom.filter((id) => id !== "pornolab"),
       );
     } finally {
       const unfollowed = await call(
@@ -16000,6 +16002,7 @@ test("discover honors a personal shelf order; contents, errors, and other accoun
       "studios",
       "genres",
       "followed-titles",
+      "pornolab",
     ];
     const orderSave = await call("PATCH", "/api/me/preferences", {
       cookie: member,
@@ -16018,7 +16021,7 @@ test("discover honors a personal shelf order; contents, errors, and other accoun
     const movedShelves = await shelvesOf(moved, member);
     assert.deepEqual(
       movedShelves.map((shelf) => shelf.id),
-      reorder.filter((id) => id !== "followed-titles"),
+      reorder.filter((id) => id !== "followed-titles" && id !== "pornolab"),
     );
     assert.deepEqual(
       movedShelves.find((shelf) => shelf.id === "velvarr-requests")?.items,
@@ -16059,7 +16062,9 @@ test("discover honors a personal shelf order; contents, errors, and other accoun
       assert.equal(outShelves[0]?.items, undefined);
       assert.deepEqual(
         outShelves.slice(1).map((shelf) => shelf.id),
-        reorder.slice(1).filter((id) => id !== "followed-titles"),
+        reorder
+          .slice(1)
+          .filter((id) => id !== "followed-titles" && id !== "pornolab"),
       );
     } finally {
       process.env.STASHDB_API_KEY = key;

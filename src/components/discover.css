@@ -626,3 +626,79 @@
   gap: 0.875rem;
   padding: 0.375rem 0;
 }
+
+/* ---------- Releases rail (PornoLab): poster or text tile, then Grab ---------- */
+
+.discovery-tile-release {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 160px;
+}
+/* One frame for both shapes, so a matched and an unmatched tile line up. */
+.discovery-release-art,
+.discovery-release-plain {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border: 1px solid var(--color-edge);
+  border-radius: 10px;
+  background: var(--color-raised);
+}
+.discovery-release-poster {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.discovery-release-plain {
+  display: flex;
+  align-items: flex-start;
+  padding: 0.75rem;
+}
+.discovery-release-plain-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 9;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.discovery-release-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.discovery-release-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.discovery-release-meta {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.discovery-release-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+.discovery-release-actions .btn {
+  min-height: 44px;
+}
+.discovery-release-note {
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .discovery-tile-release {
+    width: 122px;
+  }
+}

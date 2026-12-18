@@ -2,7 +2,6 @@ import { readJson, requireId } from "../parse.ts";
 import { type AuthContext, json, type RouteDef } from "../admission.ts";
 import { AppError } from "../../../../server/http.ts";
 import {
-  latestPornolab,
   prowlarrConfigured,
   searchReleases,
   validQuery,
@@ -24,9 +23,7 @@ async function searchRoute(
   ctx: AuthContext,
   request: Request,
 ): Promise<Response> {
-  const params = new URL(request.url).searchParams;
-  const latest = params.get("latest") === "pornolab";
-  const q = latest ? "" : validQuery(params.get("q"));
+  const q = validQuery(new URL(request.url).searchParams.get("q"));
   if (!prowlarrConfigured(ctx.config)) {
     return json({
       configured: false,
@@ -36,9 +33,7 @@ async function searchRoute(
       truncated: false,
     } satisfies ReleaseSearchResponse);
   }
-  const { releases, truncated } = latest
-    ? await latestPornolab(ctx.config)
-    : await searchReleases(ctx.config, q);
+  const { releases, truncated } = await searchReleases(ctx.config, q);
   return json({
     configured: true,
     grabEnabled: transmissionConfigured(ctx.config),

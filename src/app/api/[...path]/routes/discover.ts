@@ -27,6 +27,11 @@ import {
   cachedFollowed,
 } from "../../../../server/discovery.ts";
 import { AppError, shelfError, sourceError } from "../../../../server/http.ts";
+import { prowlarrConfigured } from "../../../../server/prowlarr.ts";
+import {
+  PORNOLAB_SHELF_BASE,
+  pornolabShelf,
+} from "../../../../server/release-match.ts";
 import { listRecentlyAddedItems } from "../../../../server/jellyfin.ts";
 import { groupMergedLibraryItems } from "../../../../server/movie-merge.ts";
 import {
@@ -695,7 +700,7 @@ const FOLLOWED_SHELF_BASE: ShelfStub = {
 // carries the shared UTC "today" cutoff, so the table is a function.
 function shelfBases(
   today: string,
-): Record<Exclude<DiscoverShelfId, "followed-titles">, ShelfStub> {
+): Record<Exclude<DiscoverShelfId, "followed-titles" | "pornolab">, ShelfStub> {
   return {
     "new-releases": {
       id: "new-releases",
@@ -770,6 +775,9 @@ export async function shelfStubs(ctx: AuthContext): Promise<ShelfStub[]> {
     bases.studios,
     bases.genres,
     ...(listFollows(ctx.account.id).length > 0 ? [FOLLOWED_SHELF_BASE] : []),
+    // Present only with Prowlarr set up; whether its PornoLab indexer is
+    // enabled needs a Prowlarr call, so a disabled one yields a null shelf.
+    ...(prowlarrConfigured(ctx.config) ? [PORNOLAB_SHELF_BASE] : []),
   ];
   // Per-account order over the PRESENT shelves only: a shelf the account
   // cannot fill (no follows) stays absent — never a fake rail, and the
@@ -801,6 +809,13 @@ export async function buildShelf(
   // presence rule anticipated).
   if (id === "followed-titles") {
     return cachedFollowed(ctx.account.id, hiddenTags);
+  }
+  if (id === "pornolab") {
+    try {
+      return await pornolabShelf(ctx.config, hiddenTags);
+    } catch (e) {
+      return { ...PORNOLAB_SHELF_BASE, error: shelfError(e) };
+    }
   }
   const base = shelfBases(today)[id];
   switch (id) {

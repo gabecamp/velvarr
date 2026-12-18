@@ -11,7 +11,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { seedFacetTile } from "../lib/names";
 import { statusOf } from "../lib/status";
-import { ReleasesSection } from "./releases";
+import { ReleaseTiles } from "./releases";
 import "./discover.css";
 import "./views.css";
 import "./catalog.css";
@@ -20,6 +20,7 @@ import type {
   CatalogReference,
   FacetItem,
   LibraryItem,
+  ReleaseTile,
   MediaReference,
   RequestListItem,
   Shelf,
@@ -62,7 +63,9 @@ function sourceLabel(s: Shelf["source"]): string {
       ? "StashDB"
       : s === "jellyfin"
         ? "Jellyfin"
-        : "Velvarr";
+        : s === "prowlarr"
+          ? "Prowlarr"
+          : "Velvarr";
 }
 
 /** A browse link starts fresh and passes the server's canonical params
@@ -79,10 +82,11 @@ const NOT_CONFIGURED_CODES = ["provider_not_configured", "not_configured"];
 
 /** Where each source is fixed in Settings; Velvarr itself has no card. */
 function settingsAnchor(
-  source: "tpdb" | "stashdb" | "jellyfin" | "velvarr",
+  source: "tpdb" | "stashdb" | "jellyfin" | "velvarr" | "prowlarr",
 ): string | null {
   if (source === "tpdb" || source === "stashdb")
     return `provider-heading-${source}`;
+  if (source === "prowlarr") return "prowlarr-heading";
   return source === "jellyfin" ? "jellyfin-settings-title" : null;
 }
 
@@ -93,7 +97,7 @@ export function NotConfiguredLine({
   source,
   consequence,
 }: {
-  source: "tpdb" | "stashdb" | "jellyfin" | "velvarr";
+  source: "tpdb" | "stashdb" | "jellyfin" | "velvarr" | "prowlarr";
   consequence: string;
 }) {
   const isAdmin = useSession().account.role === "admin";
@@ -626,6 +630,9 @@ function ShelfSection({
   const facetItems = shelf.items?.filter(
     (it): it is FacetItem => "facet" in it,
   );
+  const releaseItems = shelf.items?.filter(
+    (it): it is ReleaseTile => "release" in it,
+  );
 
   const railLabel = `${shelf.title} rail`;
   /* Only rail bodies get Previous/Next; panel bodies (errors/empty) none. */
@@ -670,6 +677,15 @@ function ShelfSection({
     if (shelf.kind === "facets") {
       for (const it of facetItems ?? [])
         tiles.push(<FacetTile key={`${it.provider}:${it.id}`} item={it} />);
+    } else if (shelf.kind === "releases") {
+      tiles.push(
+        <ReleaseTiles
+          key={shelf.id}
+          items={releaseItems ?? []}
+          grabEnabled={shelf.grabEnabled === true}
+          onOpen={onOpen}
+        />,
+      );
     } else if (requestItems && requestItems.length > 0) {
       for (const r of requestItems)
         tiles.push(<RequestTile key={r.id} item={r} onOpen={onOpen} />);
@@ -977,7 +993,6 @@ export function DiscoverShelves() {
       {page.shelves.map((stub) => (
         <LazyShelf key={stub.id} stub={stub} tick={tick} onOpen={openDetail} />
       ))}
-      <ReleasesSection latest />
     </section>
   );
 }
