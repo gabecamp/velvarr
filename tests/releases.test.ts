@@ -529,7 +529,7 @@ test("a requester's release waits for approval; a duplicate is refused; staff ap
   assert.equal(pushBodies.length, 1);
   assert.equal(pushBodies[0]!.title, release!.title);
   assert.equal(pushBodies[0]!.protocol, "torrent");
-  assert.equal(pushBodies[0]!.indexer, "PornoLab");
+  assert.equal("indexer" in pushBodies[0]!, false);
   assert.ok(String(pushBodies[0]!.downloadUrl).includes("link=1"));
   assert.ok(seenKeys.whisparr.every((k) => k === WKEY));
   // A second approval, or a duplicate submission after the grab, sends nothing.

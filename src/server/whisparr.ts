@@ -1023,7 +1023,7 @@ export async function pushReleaseToWhisparr(
     title: release.title,
     protocol: release.protocol,
     publishDate: release.publishDate ?? new Date().toISOString(),
-    indexer: release.indexer,
+    // No `indexer`: Whisparr resolves a name against its own indexers and 400s on a miss.
     ...(release.downloadUrl ? { downloadUrl: release.downloadUrl } : {}),
     ...(release.magnetUrl ? { magnetUrl: release.magnetUrl } : {}),
     ...(release.size !== null ? { size: release.size } : {}),
