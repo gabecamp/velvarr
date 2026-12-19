@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   api,
   detailHref,
@@ -457,6 +464,37 @@ const releaseSrcSet = (ref: string) =>
     .map((w) => `${releaseImg(ref, w)} ${w}w`)
     .join(", ");
 
+/** A server-served release image. One failed load (a busy server under a cold
+ * rail) is retried a few times with a pause instead of leaving a letter tile
+ * until the page is reloaded. */
+function ReleaseImg({ gref, name }: { gref: string; name: string }) {
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    setAttempt(0);
+  }, [gref]);
+  if (attempt > 3) {
+    return (
+      <div className="img-fallback discovery-release-poster" aria-hidden="true">
+        {name.slice(0, 1).toUpperCase() || "\u00b7"}
+      </div>
+    );
+  }
+  const bust = attempt > 0 ? `&r=${attempt}` : "";
+  return (
+    <img
+      key={attempt}
+      src={releaseImg(gref, 400) + bust}
+      srcSet={attempt === 0 ? releaseSrcSet(gref) : undefined}
+      sizes="160px"
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onError={() => setTimeout(() => setAttempt((n) => n + 1), 2500)}
+      className="discovery-release-poster"
+    />
+  );
+}
+
 function ReleaseTileCard({
   tile,
   request,
@@ -508,13 +546,7 @@ function ReleaseTileCard({
           className="discovery-release-art"
           label="PornoLab cover; no catalog title found for this release"
         >
-          <ItemImage
-            name={release.title}
-            src={releaseImg(images.cover, 400)}
-            srcSet={releaseSrcSet(images.cover)}
-            sizes="160px"
-            className="discovery-release-poster"
-          />
+          <ReleaseImg gref={images.cover} name={release.title} />
           <span className="discovery-release-likely">PornoLab cover</span>
         </TopicFrame>
       ) : images?.shots[0] ? (
@@ -523,13 +555,7 @@ function ReleaseTileCard({
           className="discovery-release-art discovery-release-shot"
           label="PornoLab screenshot; no catalog title found for this release"
         >
-          <ItemImage
-            name={release.title}
-            src={releaseImg(images.shots[0], 400)}
-            srcSet={releaseSrcSet(images.shots[0])}
-            sizes="160px"
-            className="discovery-release-poster"
-          />
+          <ReleaseImg gref={images.shots[0]} name={release.title} />
           <span className="discovery-release-likely">Screenshot</span>
         </TopicFrame>
       ) : studio && studioArt ? (
