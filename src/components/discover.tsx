@@ -911,7 +911,7 @@ function PornolabSection({
           disabled={refreshing}
           onClick={() => void forceRefresh()}
         >
-          {refreshing ? "Refreshing…" : "Refresh"}
+          {refreshing ? "Refreshing\u2026" : "Refresh"}
         </button>
         {hasRail && rail.nav}
       </div>
