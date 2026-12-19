@@ -8,6 +8,7 @@ import {
 import { imageResponse } from "./library.ts";
 import { ARTWORK_VARIANT } from "../../../../lib/contracts.ts";
 import {
+  forgetMissedTopics,
   isImageWidth,
   releaseImage,
 } from "../../../../server/release-images.ts";
@@ -163,6 +164,14 @@ export const routes: RouteDef[] = [
     auth: "session",
     exemptFromBudget: true,
     run: async (ctx, request, p) => imageRoute(ctx, request, p.ref!),
+  },
+  {
+    // The Discover rail's Refresh button: retry the topic pages that gave no
+    // screenshots. Nothing is fetched here; the next rail load does it.
+    method: "POST",
+    segments: ["releases", "refresh-images"],
+    auth: "session",
+    run: async () => json({ cleared: forgetMissedTopics() }),
   },
   {
     method: "GET",

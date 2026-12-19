@@ -44,6 +44,7 @@ import {
   SceneCard,
   PREFERENCES_CHANGED,
   STATUS_LABELS,
+  api,
   useApiGet,
   useAvailability,
   useParamsSetter,
@@ -798,6 +799,21 @@ function PornolabSection({
     return () => clearTimeout(id);
   }, [pending, settled, reload]);
 
+  // Refresh: forget the topic pages that gave no screenshots, then reload so
+  // the server reads them again; the retry loop above picks up the rest.
+  const [refreshing, setRefreshing] = useState(false);
+  const forceRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await api("/api/releases/refresh-images", { method: "POST" });
+    } catch {
+      // The reload below still shows whatever the server has.
+    }
+    tries.current = 0;
+    reload();
+    setRefreshing(false);
+  };
+
   const railLabel = "PornoLab rail";
   const hasRail = items.length > 0;
   const rail = useRailNav(railLabel, hasRail);
@@ -889,6 +905,14 @@ function PornolabSection({
             </button>
           )}
         </form>
+        <button
+          type="button"
+          className="btn"
+          disabled={refreshing}
+          onClick={() => void forceRefresh()}
+        >
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
         {hasRail && rail.nav}
       </div>
       {tooShort && (

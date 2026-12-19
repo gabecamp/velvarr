@@ -454,3 +454,33 @@ test("a non-image, a vector or an upstream failure is a clean 502, never served"
     ri.setPageSpacingForTest(undefined);
   }
 });
+
+test("forgetMissedTopics drops failed and screenshot-less topics, keeps good ones", async () => {
+  ri.resetImageCaches();
+  ri.setPageSpacingForTest(0);
+  let fail = false;
+  ri.setTransportForTest(async () => {
+    if (fail) throw new Error("down");
+    return {
+      status: 200,
+      contentType: "text/html; charset=windows-1251",
+      bytes: bytesOf(page(["c1", "s1"])),
+    };
+  });
+  try {
+    await settle([topicUrl(41)]);
+    fail = true;
+    await settle([topicUrl(42)]);
+    assert.equal(ri.peekTopic("42"), null);
+    assert.equal(ri.forgetMissedTopics(), 1);
+    assert.equal(
+      ri.peekTopic("42"),
+      undefined,
+      "failed topic is looked up again",
+    );
+    assert.ok(ri.peekTopic("41"), "topic with screenshots is kept");
+  } finally {
+    ri.setTransportForTest(undefined);
+    ri.setPageSpacingForTest(undefined);
+  }
+});

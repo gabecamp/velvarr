@@ -326,6 +326,18 @@ const peekFresh = (id: string) => {
   return Date.now() - hit.at < ttl ? hit : undefined;
 };
 
+/** Forget every topic that failed or has no screenshots, so the next rail load
+ * reads those pages again. Returns how many were dropped. */
+export function forgetMissedTopics(): number {
+  let n = 0;
+  for (const [id, hit] of topics) {
+    if (hit.v && hit.v.shots.length > 0) continue;
+    topics.delete(id);
+    n++;
+  }
+  return n;
+}
+
 /** What is known about a topic: undefined when not looked up yet, null when
  * it has no images (or the lookup failed), else the images. */
 export function peekTopic(id: string): TopicImages | null | undefined {
