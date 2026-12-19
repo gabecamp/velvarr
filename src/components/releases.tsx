@@ -517,6 +517,21 @@ function ReleaseTileCard({
           />
           <span className="discovery-release-likely">PornoLab cover</span>
         </TopicFrame>
+      ) : images?.shots[0] ? (
+        <TopicFrame
+          url={release.infoUrl}
+          className="discovery-release-art discovery-release-shot"
+          label="PornoLab screenshot; no catalog title found for this release"
+        >
+          <ItemImage
+            name={release.title}
+            src={releaseImg(images.shots[0], 400)}
+            srcSet={releaseSrcSet(images.shots[0])}
+            sizes="160px"
+            className="discovery-release-poster"
+          />
+          <span className="discovery-release-likely">Screenshot</span>
+        </TopicFrame>
       ) : studio && studioArt ? (
         <TopicFrame
           url={release.infoUrl}
@@ -542,7 +557,7 @@ function ReleaseTileCard({
         </TopicFrame>
       )}
       <div className="discovery-release-info">
-        {(match || studio || images?.cover) && (
+        {(match || studio || images?.cover || images?.shots[0]) && (
           <span className="discovery-release-name" title={release.title}>
             {release.title}
           </span>
