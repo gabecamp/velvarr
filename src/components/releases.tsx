@@ -464,32 +464,41 @@ const releaseSrcSet = (ref: string) =>
     .map((w) => `${releaseImg(ref, w)} ${w}w`)
     .join(", ");
 
-/** A server-served release image. One failed load (a busy server under a cold
- * rail) is retried a few times with a pause instead of leaving a letter tile
- * until the page is reloaded. */
-function ReleaseImg({ gref, name }: { gref: string; name: string }) {
+/** A server-served release image, tried through `refs` in order: when one will
+ * not load (the image host 404s a fresh upload's large cover, or the server is
+ * busy on a cold rail) the next is tried, then the list is retried once more
+ * after a pause, before a letter is shown. */
+function ReleaseImg({ refs, name }: { refs: string[]; name: string }) {
   const [attempt, setAttempt] = useState(0);
+  const first = refs[0];
   useEffect(() => {
     setAttempt(0);
-  }, [gref]);
-  if (attempt > 3) {
+  }, [first]);
+  const ref = refs[attempt % refs.length];
+  if (!ref || attempt >= refs.length * 2) {
     return (
       <div className="img-fallback discovery-release-poster" aria-hidden="true">
         {name.slice(0, 1).toUpperCase() || "\u00b7"}
       </div>
     );
   }
-  const bust = attempt > 0 ? `&r=${attempt}` : "";
   return (
     <img
       key={attempt}
-      src={releaseImg(gref, 400) + bust}
-      srcSet={attempt === 0 ? releaseSrcSet(gref) : undefined}
+      src={
+        releaseImg(ref, 400) + (attempt >= refs.length ? `&r=${attempt}` : "")
+      }
+      srcSet={attempt === 0 ? releaseSrcSet(ref) : undefined}
       sizes="160px"
       alt=""
       loading="lazy"
       decoding="async"
-      onError={() => setTimeout(() => setAttempt((n) => n + 1), 2500)}
+      onError={() =>
+        setTimeout(
+          () => setAttempt((n) => n + 1),
+          attempt + 1 < refs.length ? 200 : 2500,
+        )
+      }
       className="discovery-release-poster"
     />
   );
@@ -500,15 +509,15 @@ function ReleaseImg({ gref, name }: { gref: string; name: string }) {
 function MatchPoster({
   title,
   imageUrl,
-  fallbackRef,
+  fallbackRefs,
 }: {
   title: string;
   imageUrl: string;
-  fallbackRef: string | undefined;
+  fallbackRefs: string[];
 }) {
   const [failed, setFailed] = useState(false);
-  if (failed && fallbackRef)
-    return <ReleaseImg gref={fallbackRef} name={title} />;
+  if (failed && fallbackRefs.length > 0)
+    return <ReleaseImg refs={fallbackRefs} name={title} />;
   return (
     <ItemImage
       name={title}
@@ -558,7 +567,10 @@ function ReleaseTileCard({
           <MatchPoster
             title={match.title}
             imageUrl={match.imageUrl}
-            fallbackRef={images?.shots[0] ?? images?.cover}
+            fallbackRefs={[
+              ...(images?.shots ?? []),
+              ...(images?.cover ? [images.cover] : []),
+            ]}
           />
           {likely && (
             <span className="discovery-release-likely">Likely match</span>
@@ -570,7 +582,10 @@ function ReleaseTileCard({
           className="discovery-release-art"
           label="PornoLab cover; no catalog title found for this release"
         >
-          <ReleaseImg gref={images.cover} name={release.title} />
+          <ReleaseImg
+            refs={[images.cover, ...images.shots]}
+            name={release.title}
+          />
           <span className="discovery-release-likely">PornoLab cover</span>
         </TopicFrame>
       ) : images?.shots[0] ? (
@@ -579,7 +594,7 @@ function ReleaseTileCard({
           className="discovery-release-art discovery-release-shot"
           label="PornoLab screenshot; no catalog title found for this release"
         >
-          <ReleaseImg gref={images.shots[0]} name={release.title} />
+          <ReleaseImg refs={images.shots} name={release.title} />
           <span className="discovery-release-likely">Screenshot</span>
         </TopicFrame>
       ) : studio && studioArt ? (
