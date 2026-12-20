@@ -495,6 +495,32 @@ function ReleaseImg({ gref, name }: { gref: string; name: string }) {
   );
 }
 
+/** A catalog poster; when it will not load, the release's own PornoLab image
+ * (screenshot first) stands in for it. */
+function MatchPoster({
+  title,
+  imageUrl,
+  fallbackRef,
+}: {
+  title: string;
+  imageUrl: string;
+  fallbackRef: string | undefined;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed && fallbackRef)
+    return <ReleaseImg gref={fallbackRef} name={title} />;
+  return (
+    <ItemImage
+      name={title}
+      src={imgSrc(imageUrl)}
+      srcSet={artSrcSet(imageUrl)}
+      sizes="160px"
+      className="discovery-release-poster"
+      onFail={() => setFailed(true)}
+    />
+  );
+}
+
 function ReleaseTileCard({
   tile,
   request,
@@ -529,12 +555,10 @@ function ReleaseTileCard({
           onClick={spaClick(() => onOpen(match.reference))}
           aria-label={`${match.title}; ${likely ? "likely match, " : ""}open catalog details`}
         >
-          <ItemImage
-            name={match.title}
-            src={imgSrc(match.imageUrl)}
-            srcSet={artSrcSet(match.imageUrl)}
-            sizes="160px"
-            className="discovery-release-poster"
+          <MatchPoster
+            title={match.title}
+            imageUrl={match.imageUrl}
+            fallbackRef={images?.shots[0] ?? images?.cover}
           />
           {likely && (
             <span className="discovery-release-likely">Likely match</span>

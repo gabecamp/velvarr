@@ -643,12 +643,14 @@ export function ItemImage({
   srcSet,
   sizes,
   className,
+  onFail,
 }: {
   name: string;
   src?: string;
   srcSet?: string;
   sizes?: string;
   className?: string;
+  onFail?: () => void;
 }) {
   const [failed, setFailed] = useState(false);
   if (!src || failed) {
@@ -666,7 +668,10 @@ export function ItemImage({
       alt=""
       loading="lazy"
       decoding="async"
-      onError={() => setFailed(true)}
+      onError={() => {
+        setFailed(true);
+        onFail?.();
+      }}
       className={className}
     />
   );
