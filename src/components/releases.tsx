@@ -522,7 +522,7 @@ function ReleaseTileCard({
   const studioArt = studio?.logoUrl ?? studio?.imageUrl;
   return (
     <div className="discovery-tile discovery-tile-release">
-      {match ? (
+      {match?.imageUrl ? (
         <a
           href={detailHref(match.reference)}
           className="discovery-release-art media-card"
