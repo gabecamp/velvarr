@@ -356,8 +356,11 @@ async function loadTopic(id: string): Promise<void> {
     );
     // The page is windows-1251; only its ASCII markup and URLs are read.
     v = parseTopicImages(new TextDecoder("latin1").decode(page.bytes));
-  } catch {
+  } catch (e) {
     // Unreachable, blocked or malformed: no images for half an hour.
+    console.error(
+      `velvarr: release topic ${id} failed: ${(e as Error).message}`,
+    );
   }
   if (topics.size >= TOPIC_MAX) topics.delete(topics.keys().next().value!);
   topics.set(id, { at: Date.now(), v });
@@ -490,14 +493,20 @@ export async function releaseImage(
   isVariant?: boolean;
 }> {
   const url = urlForRef(ref);
-  if (!url) throw new AppError(404, "not_found", "No such release image.");
+  if (!url) {
+    console.error(`velvarr: release image ${ref} unknown (topic not cached)`);
+    throw new AppError(404, "not_found", "No such release image.");
+  }
   const stored = lookupArtworkVariant(url, width);
   if (stored) return stored;
   if (!sources.has(url) && !sourceJobs.has(url)) onMiss?.();
   let source: { bytes: Uint8Array; contentType: string };
   try {
     source = await fetchSource(url);
-  } catch {
+  } catch (e) {
+    console.error(
+      `velvarr: release image ${ref} failed: ${(e as Error).message}`,
+    );
     throw new AppError(
       502,
       "upstream_unavailable",
